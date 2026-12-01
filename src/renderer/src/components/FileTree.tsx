@@ -98,8 +98,12 @@ export function fileRow(
           {mode && <span className="mode-tag">{mode.tag}</span>}
         </span>
       )}
-      <span className={f ? `kind kind-${f.status}` : "kind"}>{f ? KIND[f.status][0] : ""}</span>
-      <span className="nums">{f?.binary ? <span className="bin">bin</span> : f && <LineGauge additions={f.additions} deletions={f.deletions} />}</span>
+      {f && (
+        <>
+          <span className={`kind kind-${f.status}`}>{KIND[f.status][0]}</span>
+          <span className="nums">{f.binary ? <span className="bin">bin</span> : <LineGauge additions={f.additions} deletions={f.deletions} />}</span>
+        </>
+      )}
     </button>
   );
 }
