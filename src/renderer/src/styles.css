@@ -3213,7 +3213,6 @@ kbd {
   .md th,
   .md td {
     min-width: 0;
-    overflow-wrap: break-word;
   }
 }
 
@@ -3470,6 +3469,22 @@ kbd {
   max-width: 100%;
   overflow-x: auto;
   border-collapse: collapse;
+  animation: md-table-more linear;
+  animation-timeline: scroll(self inline);
+}
+
+/* The horizontal scrollbar of a tall table is screens away, so the cut edge fades instead. */
+@keyframes md-table-more {
+  from {
+    mask-image: linear-gradient(to left, #0002, #000 40px);
+  }
+  1%,
+  99% {
+    mask-image: linear-gradient(to right, #0002, #000 40px, #000 calc(100% - 40px), #0002);
+  }
+  to {
+    mask-image: linear-gradient(to right, #0002, #000 40px);
+  }
 }
 
 .md th,
@@ -3478,6 +3493,8 @@ kbd {
   padding: 5px 10px;
   border: 1px solid var(--rule);
   text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
 .md .md-align-center {
