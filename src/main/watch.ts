@@ -6,6 +6,8 @@ import { folderDirs, git, ignoredPaths, isFolder } from "./git";
 const QUIET_MS = 150;
 const MAX_WAIT_MS = 1000;
 const GIT_STATE = new Set(["index", "HEAD", "packed-refs", "FETCH_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]);
+// Reloading for answers moire has just saved would do a whole diff per keypress.
+const OWN_WRITES = /\.answers\.json|\.tmp$/;
 // Linux has no cheap recursive watch: it would add a watch per directory, ignored ones included.
 const RECURSIVE = process.platform === "darwin" || process.platform === "win32";
 
@@ -13,7 +15,7 @@ export class RepoWatcher {
   private watchers = new Map<string, FSWatcher>();
   private gitDirs = new Set<string>();
   private remotes = "";
-  private notes = "";
+  private reviewDirs: string[] = [];
   private emptyNewDirs = new Set<string>();
   private watchingNewDirs = new Set<Promise<void>>();
   private pending = new Set<string>();
@@ -38,7 +40,7 @@ export class RepoWatcher {
     const own = resolve(gitDir.trim());
     this.gitDirs = new Set([own, common, join(common, "refs"), join(common, "refs", "heads")]);
     this.remotes = join(common, "refs", "remotes");
-    this.notes = join(own, "moire");
+    this.reviewDirs = [join(common, "moire"), join(common, "moire", "reviews")];
     await this.sync();
     if (RECURSIVE || this.folder) return;
     const empty = await git(this.root, ["ls-files", "--others", "--exclude-standard", "--directory", "-z"]);
@@ -63,7 +65,7 @@ export class RepoWatcher {
     const remotes = await readdir(this.remotes, { withFileTypes: true }).catch(() => null);
     if (remotes) dirs.add(this.remotes);
     for (const r of remotes ?? []) if (r.isDirectory()) dirs.add(join(this.remotes, r.name));
-    if ((await lstat(this.notes).catch(() => null))?.isDirectory()) dirs.add(this.notes);
+    for (const dir of this.reviewDirs) if ((await lstat(dir).catch(() => null))?.isDirectory()) dirs.add(dir);
     if (RECURSIVE) {
       dirs.add(this.root);
     } else {
@@ -157,8 +159,8 @@ export class RepoWatcher {
       const rel = relative(inGit, full);
       const refs =
         dir === join(inGit, "refs") || ["heads", "remotes"].some((kind) => dir === join(inGit, "refs", kind) || rel.startsWith(join("refs", kind) + sep));
-      const state = GIT_STATE.has(rel) || refs || rel === "moire" || rel.startsWith("moire" + sep);
-      if (!state) return;
+      const review = rel === "moire" || (rel.startsWith("moire" + sep) && !OWN_WRITES.test(rel));
+      if (!GIT_STATE.has(rel) && !refs && !review) return;
       this.gitTouched = true;
     } else {
       const rel = relative(this.root, full);
@@ -187,7 +189,10 @@ export class RepoWatcher {
     if (!gitTouched && !listed && (await allIgnored(this.root, paths))) return;
     if (this.closed) return;
     this.onChange();
+    const unwatched = this.reviewDirs.filter((dir) => !this.watchers.has(dir));
     await this.sync().catch(() => {});
+    // An agent makes the folder and writes into it in one go, before there was anything watching.
+    if (!this.closed && unwatched.some((dir) => this.watchers.has(dir))) this.onChange();
   }
 }
 

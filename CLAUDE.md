@@ -44,6 +44,10 @@ Subject is `area: imperative summary`, lowercase area from the source layout (`s
 - The renderer is sandboxed with no Node access. Add new capabilities to preload and `ipc.ts`.
 - Use `window.moire.copy` for the clipboard, not `navigator.clipboard`, which fails in an unfocused window.
 - Stage, unstage and discard write the index or file directly (`src/main/stage.ts`), not through `git apply`. Each action carries the file diff the user saw and is refused if it no longer matches.
+- A review (`src/main/reviews.ts`, format in `src/shared/review.ts`, written by `skills/moire-review`) belongs to git trees, not commits. The agent writes `<id>.json`, only moire writes `<id>.answers.json`, and the watcher ignores the second.
+- A review lands on the commit that carries its changed lines, not one that only touches the same files (`landing` in `reviews.ts`). Opening a repo creates `moire/reviews` in its git folder, which is how the skill knows to run.
+- `skills/moire-review/snapshot.sh` works out a review's snapshot fields. It's plain `sh` with only git, and `reviews.test.ts` runs it against moire's reader.
+- Agents fill reviews in badly. `parseReview` turns a bad block or question into a message on the page, never an empty view.
 - Mermaid runs in its own offscreen page (`src/main/diagrams.ts`, `src/renderer/diagram.html`), never in the main renderer. A file under review can write a diagram that lays out for minutes, and only a separate process can be stopped.
 - Discard backups are unreferenced git objects, so `git gc` prunes them after about two weeks and undo stops working for older discards.
 - A theme is an entry in `src/renderer/src/model/themes.ts` plus a block and a `data-cvd="on"` block in `styles.css`. `themeRules.ts` holds the colour rules, enforced by `themes.test.ts`: readability, A/B separation for colour blindness, line tints clear of the plate, syntax quieter than the diff. Anything a block leaves out silently inherits Plate. Users add themes in `themes.json` in userData (`src/renderer/src/model/presets.ts`), checked only against the softer `hardToRead` floor.

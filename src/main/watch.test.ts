@@ -131,12 +131,16 @@ describe("RepoWatcher", () => {
     expect(await f.settle()).toBe(1);
   });
 
-  it("sees agent notes written into the git folder", async () => {
+  it("sees a review written into the git folder, and not the answers moire saves beside it", async () => {
     const r = await watching();
-    mkdirSync(join(r.root, ".git", "moire"));
-    writeFileSync(join(r.root, ".git", "moire", "notes.json"), "{}");
-    expect(await r.settle()).toBe(1);
-    writeFileSync(join(r.root, ".git", "moire", "notes.json"), '{"notes": []}');
-    expect(await r.settle()).toBe(2);
+    const dir = join(r.root, ".git", "moire", "reviews");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "one.json"), "{}");
+    const seen = await r.settle();
+    expect(seen).toBeGreaterThan(0);
+    writeFileSync(join(dir, "one.json"), '{"format": 1}');
+    expect(await r.settle()).toBe(seen + 1);
+    writeFileSync(join(dir, "one.answers.json"), "{}");
+    expect(await r.settle()).toBe(seen + 1);
   });
 });

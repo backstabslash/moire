@@ -15,11 +15,12 @@ interface NoChangesProps {
   mode: CompareMode;
   copy?: [string, ReactNode];
   actions?: ReactNode;
+  review?: { count: number; onShow(): void } | null;
   onBranches(): void;
   onAllFiles(): void;
 }
 
-export function NoChanges({ mode, copy, actions, onBranches, onAllFiles }: NoChangesProps) {
+export function NoChanges({ mode, copy, actions, review, onBranches, onAllFiles }: NoChangesProps) {
   const [title, text] = copy ?? COPY[mode.kind];
   return (
     <div className="empty-state">
@@ -29,6 +30,12 @@ export function NoChanges({ mode, copy, actions, onBranches, onAllFiles }: NoCha
           <h2>{title}</h2>
           <p>{text}</p>
           <div className="empty-actions">
+            {review && (
+              <button className="btn is-ink" onClick={review.onShow}>
+                {review.count === 1 ? "Open its review" : `Open ${review.count} reviews`}
+                <Key id="review" />
+              </button>
+            )}
             {actions ?? (
               <>
                 {mode.kind !== "branches" && (

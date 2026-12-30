@@ -3,12 +3,13 @@ import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, type IpcMainInvokeEvent, webContents, type WebContents } from "electron";
-import type { ClashChoice, CompareMode, CopyPlan, FileDiff, RepoInfo, StageAllRequest, StageRequest, UpdateNotice } from "../shared/types";
+import type { Answers, ClashChoice, CompareMode, CopyPlan, FileDiff, RepoInfo, StageAllRequest, StageRequest, UpdateNotice } from "../shared/types";
 import {
   blobSizes,
   branches,
   commitDetail,
   commits,
+  commonDir,
   diff,
   fileContents,
   gitMissing,
@@ -28,11 +29,11 @@ import { chooseEditor, installedEditors, openInEditor } from "./editor";
 import { clipboardFiles, dragOut, pickFiles } from "./filesin";
 import { editKeys, loadKeys } from "./keys";
 import { buildMenu, reportIssue } from "./menu";
-import { readNotes, readRangeNotes } from "./notes";
-import { type LaunchRequest, usableCwd, windowsStartDirs } from "./launch";
+import { type LaunchRequest, real, usableCwd, windowsStartDirs } from "./launch";
 import { openWithDefault, revealFile } from "./open";
 import { allowPreviews } from "./preview";
-import { act, actAll, actGroup, adoptLegacyUndo, commit, dropDiscarded, saveDiscarded, undo } from "./stage";
+import { lineNow, makeReviewFolder, readReviews, reviewedFile, saveAnswers } from "./reviews";
+import { act, actAll, adoptLegacyUndo, commit, dropDiscarded, saveDiscarded, undo } from "./stage";
 import { loadState, saveState } from "./state";
 import { drawDiagram } from "./diagrams";
 import { editThemes, loadThemes } from "./themes";
@@ -49,6 +50,7 @@ async function openRepo(path: string, implicit = false): Promise<RepoInfo> {
   }
   buildMenu();
   allowPreviews(info.root);
+  if (!info.folder) void makeReviewFolder(info.root).catch(() => {});
   if (!info.folder) void adoptLegacyUndo(info.root, join(app.getPath("userData"), "undo.json")).catch(() => {});
   return info;
 }
@@ -131,6 +133,13 @@ function gitOnly<A extends unknown[], R>(run: (root: string, ...args: A) => R) {
   };
 }
 
+// Worktrees share their answers, and the watcher skips the files Moire writes itself.
+async function tellOthers(root: string): Promise<void> {
+  const common = real(await commonDir(root));
+  for (const [id, other] of shown)
+    if (other !== root && !isFolder(other) && real(await commonDir(other)) === common) webContents.fromId(id)?.send("review:answered");
+}
+
 const watchers = new Map<number, RepoWatcher>();
 const dropUnwatchedCaches = () => keepUntrackedCache([...watchers.values()].map((w) => w.root));
 
@@ -210,10 +219,6 @@ export function registerIpc(): void {
     gitOnly((root, req: StageRequest) => act(root, req)),
   );
   ipcMain.handle(
-    "git:act-group",
-    gitOnly((root, reqs: StageRequest[], label: string) => actGroup(root, reqs, label)),
-  );
-  ipcMain.handle(
     "git:act-all",
     gitOnly((root, req: StageAllRequest) => actAll(root, req)),
   );
@@ -224,11 +229,16 @@ export function registerIpc(): void {
   ipcMain.handle("git:save-discarded", gitOnly(saveDiscarded));
   ipcMain.handle("git:drop-discarded", gitOnly(dropDiscarded));
   ipcMain.handle("git:commit", gitOnly(commit));
-  ipcMain.handle("notes:get", (_e, root: string, commit?: string) => (isFolder(root) ? { path: "", notes: null } : readNotes(root, commit)));
+  ipcMain.handle("review:list", (_e, root: string, mode: CompareMode) => (isFolder(root) ? { reviews: [], broken: [] } : readReviews(root, mode)));
   ipcMain.handle(
-    "notes:range",
-    gitOnly((root, mode: Extract<CompareMode, { kind: "branches" }>) => readRangeNotes(root, mode)),
+    "review:save",
+    gitOnly(async (root, id: string, answers: Answers) => {
+      await saveAnswers(root, id, answers);
+      await tellOthers(root);
+    }),
   );
+  ipcMain.handle("review:file", gitOnly(reviewedFile));
+  ipcMain.handle("review:line", gitOnly(lineNow));
   ipcMain.handle("editor:open", (_e, root: string, path: string, line: number) => openInEditor(root, path, line, loadState().editor));
   ipcMain.handle("editor:list", () => installedEditors());
   ipcMain.handle("editor:choose", (_e, template: string) => {

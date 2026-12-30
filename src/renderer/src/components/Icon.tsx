@@ -37,7 +37,7 @@ const ICONS = {
   },
   changes: { base: SHEET, region: <rect x="2.8" y="5" width="8.4" height="4" /> },
   file: { base: SHEET, region: SHEET },
-  notes: {
+  review: {
     base: <path d="M3 3.2A1.2 1.2 0 0 1 4.2 2H11v10H4.2A1.2 1.2 0 0 1 3 10.8ZM3 10.8a1.2 1.2 0 0 1 1.2-1.2H11" />,
     region: <path d="M4.2 2H11v7.6H4.2A1.2 1.2 0 0 0 3 10.8V3.2A1.2 1.2 0 0 1 4.2 2Z" />,
   },

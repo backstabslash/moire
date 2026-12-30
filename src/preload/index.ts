@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { CommandId, ResolvedKeys } from "../shared/keymap";
 import type {
+  Answers,
   BlobSize,
   ClashChoice,
   ClashDiff,
@@ -15,9 +16,9 @@ import type {
   FileContents,
   FileDiff,
   FileTree,
-  NotesFile,
   Refs,
   RepoInfo,
+  ReviewList,
   StageAllRequest,
   StageRequest,
   UndoResult,
@@ -113,14 +114,22 @@ const api = {
   compareMode: (root: string, args: string[]): Promise<CompareMode> => ipcRenderer.invoke("git:compare", root, args),
   upstream: (root: string): Promise<Upstream | null> => ipcRenderer.invoke("git:upstream", root),
   act: (root: string, req: StageRequest): Promise<string> => ipcRenderer.invoke("git:act", root, req),
-  actGroup: (root: string, reqs: StageRequest[], label: string): Promise<string> => ipcRenderer.invoke("git:act-group", root, reqs, label),
   actAll: (root: string, req: StageAllRequest): Promise<string> => ipcRenderer.invoke("git:act-all", root, req),
   undo: (root: string, only?: string): Promise<UndoResult | null> => ipcRenderer.invoke("git:undo", root, only),
   saveDiscarded: (root: string, id: string): Promise<string> => ipcRenderer.invoke("git:save-discarded", root, id),
   dropDiscarded: (root: string, id: string): Promise<void> => ipcRenderer.invoke("git:drop-discarded", root, id),
   commit: (root: string, message: string): Promise<string> => ipcRenderer.invoke("git:commit", root, message),
-  notes: (root: string, commit?: string): Promise<NotesFile> => ipcRenderer.invoke("notes:get", root, commit),
-  rangeNotes: (root: string, mode: Extract<CompareMode, { kind: "branches" }>): Promise<NotesFile> => ipcRenderer.invoke("notes:range", root, mode),
+  reviews: (root: string, mode: CompareMode): Promise<ReviewList> => ipcRenderer.invoke("review:list", root, mode),
+  saveAnswers: (root: string, id: string, answers: Answers): Promise<void> => ipcRenderer.invoke("review:save", root, id, answers),
+  onAnswered: (listener: () => void): (() => void) => {
+    const handler = () => listener();
+    ipcRenderer.on("review:answered", handler);
+    return () => {
+      ipcRenderer.off("review:answered", handler);
+    };
+  },
+  reviewedFile: (root: string, rev: string, path: string): Promise<string | null> => ipcRenderer.invoke("review:file", root, rev, path),
+  lineNow: (root: string, rev: string, path: string, line: number): Promise<number> => ipcRenderer.invoke("review:line", root, rev, path, line),
   openInEditor: (root: string, path: string, line: number): Promise<string | null> => ipcRenderer.invoke("editor:open", root, path, line),
   editors: (): Promise<EditorChoices> => ipcRenderer.invoke("editor:list"),
   chooseEditor: (template: string): Promise<string> => ipcRenderer.invoke("editor:choose", template),

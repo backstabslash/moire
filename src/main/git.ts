@@ -24,7 +24,6 @@ import type {
   Upstream,
   Worktree,
 } from "../shared/types";
-import { newToOld } from "../shared/chapters";
 import { real, tildify } from "./launch";
 import { parseDiff, sortFiles } from "./parse";
 
@@ -135,7 +134,7 @@ export function gitInput(root: string, args: string[], input: string | Buffer): 
 
 export const literal = (paths: string[]) => paths.map((p) => `:(literal)${p}`);
 
-async function tryGit(root: string, args: string[]): Promise<string | null> {
+export async function tryGit(root: string, args: string[]): Promise<string | null> {
   try {
     return (await git(root, args)).trim();
   } catch {
@@ -156,7 +155,7 @@ function fixedGit(root: string, args: string[]): Promise<string | null> {
   return value;
 }
 
-async function commonDir(root: string): Promise<string> {
+export async function commonDir(root: string): Promise<string> {
   return resolvePath(root, (await fixedGit(root, ["rev-parse", "--git-common-dir"])) ?? ".git");
 }
 
@@ -551,15 +550,6 @@ async function pairRenames(root: string, base: string | null, files: FileDiff[],
   }
 }
 
-export async function commitChanges(root: string, sha: string): Promise<FileDiff[]> {
-  return parseDiff(await git(root, ["diff-tree", ...DIFF, "--root", "--no-commit-id", "-p", "-U0", sha]));
-}
-
-export async function changesSince(root: string, sha: string, to: "worktree" | string): Promise<FileDiff[]> {
-  const changes = parseDiff(await git(root, [...(await diffCommand(root, sha, to)), "-U0"]));
-  return to === "worktree" ? pairRenames(root, sha, changes, await untracked(root, []), ["-U0"]) : changes;
-}
-
 const hash = (text: string) => createHash("sha1").update(text).digest("base64url");
 const hunkVersions = new WeakMap<Hunk[], string>();
 
@@ -731,6 +721,22 @@ async function markStaged(root: string, files: FileDiff[], head: string, pathspe
   }
 }
 
+function newToOld(hunks: Hunk[]): (n: number) => number | null {
+  return (n) => {
+    let delta = 0;
+    for (const h of hunks) {
+      const first = h.newLines === 0 ? h.newStart + 1 : h.newStart;
+      if (n < first) break;
+      if (n < first + h.newLines) {
+        const line = h.lines.find((l) => l.newNo === n);
+        return line?.kind === "ctx" ? line.oldNo! : null;
+      }
+      delta = (h.oldLines === 0 ? h.oldStart + 1 : h.oldStart) + h.oldLines - first - h.newLines;
+    }
+    return n + delta;
+  };
+}
+
 async function markAlreadyStaged(root: string, files: FileDiff[], head: string) {
   const tracked = files.filter((f) => f.status !== "untracked" && !f.binary && f.hunks.length);
   if (!tracked.length) return;
@@ -884,7 +890,7 @@ export async function manyContents(root: string, mode: CompareMode, files: FileR
   );
 }
 
-function readBlobs(root: string, specs: string[]): Promise<(Buffer | null)[]> {
+export function readBlobs(root: string, specs: string[]): Promise<(Buffer | null)[]> {
   if (!specs.length) return Promise.resolve([]);
   return new Promise((resolve, reject) => {
     const child = spawn("git", gitArgs(root, ["cat-file", "--batch"]), { windowsHide: true, env });

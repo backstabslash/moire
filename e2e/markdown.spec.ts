@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { appearance, harness, writeNotes } from "./harness";
+import { appearance, harness } from "./harness";
 
 const { clipboard, commitAll, git, idle, initRepo, launch, open, resize, shot, shots } = harness();
 let repo: string;
@@ -290,21 +290,6 @@ test("an empty link stays put instead of reloading the app", async () => {
   await page.locator("article.md a", { hasText: "empty" }).click();
   await idle();
   expect(await page.evaluate(() => (window as unknown as { kept?: boolean }).kept)).toBe(true);
-});
-
-test("a step in the preview is marked on the text it's about", async () => {
-  writeFileSync(join(repo, "plan.md"), rollout(false));
-  writeNotes(repo, { chapters: [{ title: "The plan", ranges: [{ path: "plan.md", lines: [3, 3], note: "Moves to a sliding window." }] }] });
-  await expect(page.locator(".chapter-head")).toHaveCount(1);
-  await page.keyboard.press(".");
-  await expect(page.locator(".caption-text")).toHaveText("Moves to a sliding window.");
-  await expect(page.locator(".md .is-step")).toHaveCount(1);
-  await expect(page.locator(".md .is-step")).toContainText("sliding window");
-  await expect(page.locator(".md-rail[data-step='1']")).toHaveCount(1);
-  const disc = await page.locator(".md-rail").boundingBox();
-  const text = await page.locator(".md .is-step").boundingBox();
-  expect(disc!.x + 18).toBeLessThan(text!.x);
-  await expect(page.locator(".toolbar").getByRole("button", { name: "Full file" })).toBeDisabled();
 });
 
 test("keys written in a document stay readable with shortcut hints off", async () => {

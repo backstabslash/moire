@@ -109,17 +109,27 @@ describe("labels", () => {
 
 describe("defaults newer than a keys.json", () => {
   it("give way to a key someone already chose", () => {
-    const { keys, problems } = resolveKeys(JSON.stringify({ notes: "i", refresh: "M", copyMarkdown: "C" }));
+    const { keys, problems } = resolveKeys(JSON.stringify({ search: "i", refresh: "M" }));
     expect(problems).toEqual([]);
-    expect(keys.notes).toEqual(["i"]);
-    expect(keys.brief).toEqual([]);
+    expect(keys.search).toEqual(["i"]);
+    expect(keys.review).toEqual([]);
     expect(keys.previewView).toEqual([]);
-    expect(keys.stageChapter).toEqual([]);
+  });
+
+  it("give way to a key someone put on Mod+Enter", () => {
+    const { keys, problems } = resolveKeys(JSON.stringify({ stage: "Mod+Enter" }));
+    expect(problems).toEqual([]);
+    expect(keys.stage).toEqual(["Mod+Enter"]);
+    expect(keys.finish).toEqual([]);
   });
 
   it("give way to a sequence starting with their key", () => {
-    const { keys, problems } = resolveKeys(JSON.stringify({ notes: "i i" }));
+    const { keys, problems } = resolveKeys(JSON.stringify({ search: "i i" }));
     expect(problems).toEqual([]);
-    expect(keys.brief).toEqual([]);
+    expect(keys.review).toEqual([]);
+  });
+
+  it("say nothing about commands that left with the old notes", () => {
+    expect(resolveKeys(JSON.stringify({ notes: "I", brief: "i", stageChapter: "C", nextNote: ".", nextPlace: ">" })).problems).toEqual([]);
   });
 });

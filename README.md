@@ -12,10 +12,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT"></a>
 </p>
 
-Moire is a desktop diff viewer for reviewing what a coding agent changed. The agent explains its work as chapters beside the diff, and you stage what's right and discard what isn't, down to a single line.
+Moire is a desktop diff viewer for reviewing what a coding agent changed. The agent writes a one-page review of its work and asks you the few things only you can settle. The diff is a key away, where you stage what's right and discard what isn't, down to a single line.
 
-![Moire reviewing an agent's rate limiter rewrite: reading its brief, walking a chapter step by step above the diff, staging that chapter, blinking a one-character fix, discarding a line no chapter explains that exempts login from the limit, previewing the README's changes and diagram while switching themes, then staging the rest](demo/demo-light.gif#gh-light-mode-only)
-![Moire reviewing an agent's rate limiter rewrite: reading its brief, walking a chapter step by step above the diff, staging that chapter, blinking a one-character fix, discarding a line no chapter explains that exempts login from the limit, previewing the README's changes and diagram while switching themes, then staging the rest](demo/demo-dark.gif#gh-dark-mode-only)
+![Moire reviewing an agent's rate limiter rewrite: reading its brief, answering two of its questions while the lines on the strip settle, checking the code behind one, discarding a line that exempts login from the limit, then previewing the README's changes and diagram while switching themes](demo/demo-light.gif#gh-light-mode-only)
+![Moire reviewing an agent's rate limiter rewrite: reading its brief, answering two of its questions while the lines on the strip settle, checking the code behind one, discarding a line that exempts login from the limit, then previewing the README's changes and diagram while switching themes](demo/demo-dark.gif#gh-dark-mode-only)
 
 ```sh
 npx @backstabslash/moire
@@ -23,25 +23,28 @@ npx @backstabslash/moire
 
 Run it in any repo. See [Install](#install) for other ways to get it.
 
-## Read the agent's notes
+## Read the agent's review
 
-The agent opens with a brief: what you asked for, what changed, what it decided and what you should check. Then come chapters, one behaviour each, across files. Press `.` to walk them: each step's sentence sits above its code, and the diff follows.
+It opens with a brief: what you asked for, what you got, how it works now and what's left for you. Then come the questions, usually none to five, each with real numbers, the agent's pick and why, and the code behind it step by step. Press a number to answer, or write your own. Skip one and the agent goes with its pick.
 
-- Risky lines carry a "Check this" note
-- Lines no chapter explains are listed, so a stray edit can't hide
-- Tests and docs fold away as chapters to skim, and whitespace-only chapters are spotted for you
-- The agent can add tables, code, a before and after, or screenshots beside the code they prove
-- Chapters stay with their commits, so a branch or pull request reads as one story
+- Sliders, charts, tables, screenshots and drawings show a change faster than its code does
+- Everything else is one line each, and you can mark any line to have the agent explain it
+- `Ctrl+Enter` copies your answers for the agent, and its fixes come back as old beside new
+- Reviews from several sessions stack up, each covering only what changed after the one below
+- Moire checks the review against git: files it never mentions, code it misquotes, and edits made since
+- Reviews stay with the commits they land in, so a branch or pull request keeps them
 
-Install the skill once and your agent writes the notes after every change. It works with Claude Code, Codex, Cursor and other agents that read skills.
+Install the skill once, and your agent writes a review after every change in the repos you've opened in Moire. It works with Claude Code, Codex, Cursor and other agents that read skills.
 
 ```sh
 npx skills add backstabslash/moire -g
 ```
 
+Coming from an older Moire? Reviews replace the agent's notes, so remove the old skill with `npx skills remove moire-notes -g`.
+
 ## Keep what's right, throw out the rest
 
-- Stage a whole chapter once you've read it, or stage, unstage and discard files, hunks and single lines, with undo, from the keyboard or a right-click
+- Stage, unstage and discard files, hunks and single lines, with undo, from the keyboard or a right-click
 - Commit from the staged view
 - Copy selected lines as Markdown with path and line numbers, to paste back into the agent with your feedback
 - Blink a hunk between its old and new version in place, so a one-character change jumps out
@@ -92,11 +95,11 @@ A path can come first, as in `moire path/to/repo main..feature`. `moire` returns
 | `j` `k` | Next / previous hunk |
 | `g g` / `Shift+G` | First / last hunk |
 | `[` `]` | Previous / next file |
-| `,` `.` | Previous / next step in the notes |
-| `<` `>` | Previous / next place inside a step |
-| `i` | Open or close the agent's brief |
-| `Shift+I` | Show or hide agent notes |
-| `Shift+C` | Stage the open chapter |
+| `i` | Switch between the agent's review and the diff |
+| `0`–`9` | In a review: answer the question |
+| `j` `k` / `,` `.` / `[` `]` | In a review: next or previous question / step / review |
+| `m` / `a` | In a review: mark lines to ask about / show everything else |
+| `Ctrl+Enter` | In a review: copy your answers for the agent, or accept |
 | `1`–`5` | Unstaged, staged, all, commit, branch vs branch |
 | Click or drag line numbers | Select lines (click again to clear, Shift-click extends) |
 | `Shift+J` / `Shift+K` | Extend / shrink the selection |

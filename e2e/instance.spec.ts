@@ -2,9 +2,9 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { type ElectronApplication, expect, type Page, test } from "@playwright/test";
-import { harness } from "./harness";
+import { commitAllIn, harness } from "./harness";
 
-const { cleanRepo, initRepo, launch, launchAgain, tmp } = harness();
+const { initRepo, launch, launchAgain, tmp } = harness();
 let one: string;
 let two: string;
 let plain: string;
@@ -94,7 +94,9 @@ test("opening a repo shown in another window brings that window forward instead"
 });
 
 test("a pin shows at once in a window on a worktree of the same repo", async () => {
-  const main = cleanRepo();
+  const main = initRepo();
+  writeFileSync(join(main, "a.ts"), "export const a = 1;\n");
+  commitAllIn(main)("init");
   writeFileSync(join(main, "a.ts"), "export const a = 2;\n");
   const worktree = join(tmp("wt"), "wt");
   execFileSync("git", ["-C", main, "worktree", "add", "-q", worktree]);

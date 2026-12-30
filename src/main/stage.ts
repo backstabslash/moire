@@ -55,19 +55,6 @@ export function act(root: string, req: StageRequest): Promise<string> {
   return serial(() => runAct(root, req));
 }
 
-// One undo for the lot, even if a file partway through fails. Logged once at the end, so a big group can't push itself out of the log.
-export function actGroup(root: string, reqs: StageRequest[], label: string): Promise<string> {
-  return serial(async () => {
-    const done: Entry[] = [];
-    try {
-      for (const req of reqs) await runAct(root, req, async (entry) => void done.push(entry));
-    } finally {
-      if (done.length) await record(root, { label, steps: done.flatMap((e) => e.steps), head: done[0].head });
-    }
-    return label;
-  });
-}
-
 export function actAll(root: string, req: StageAllRequest): Promise<string> {
   return serial(() => runActAll(root, req));
 }
@@ -145,7 +132,8 @@ async function checkSeen(root: string, mode: StageRequest["mode"], files: FileDi
   if (moved) throw new Error(`${basename(moved.path)} changed since you looked. Refreshed.`);
 }
 
-async function runAct(root: string, req: StageRequest, log: Log = (entry) => record(root, entry, req.undoId)): Promise<string> {
+async function runAct(root: string, req: StageRequest): Promise<string> {
+  const log: Log = (entry) => record(root, entry, req.undoId);
   const { mode, action, file } = req;
   if ((mode === "staged") !== (action === "unstage")) throw new Error(`Can't ${action} in the ${mode} view`);
   const name = basename(file.path);

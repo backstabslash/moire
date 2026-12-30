@@ -8,7 +8,7 @@ import { fenceSource, markChanges, oldCuts, showHiddenText } from "../model/redl
 import type { Row } from "../model/rows";
 import type { Find } from "../model/search";
 import type { DiffViewHandle } from "./DiffView";
-import { Enlarged } from "./Screenshots";
+import { Enlarged } from "./Enlarged";
 
 interface ImageProps {
   root: string;
@@ -81,7 +81,6 @@ interface MarkdownProps {
   view: PreviewView;
   version: string;
   focusHunk: number;
-  step: { from: number; to: number; no: number }[];
   find: Find | null;
   spot: RefObject<ReadSpot | null>;
   onFocusHunk(hunk: number): void;
@@ -100,20 +99,6 @@ interface Bar {
   height: number;
   hunks: number[];
 }
-
-interface Rail {
-  no: number;
-  top: number;
-  left: number;
-  height: number;
-}
-
-const DISC = 18;
-const RAIL_MIN = 9;
-// The gap each view leaves beside the text: clear of the change bars in Changes, inside the column in Side by side.
-const RAIL_FROM_TEXT = { changes: -45, sides: 9, read: -24 };
-
-const railBlock = (el: HTMLElement) => el.closest<HTMLElement>(".md-fence, table") ?? el;
 
 interface Heading {
   el: HTMLElement;
@@ -249,7 +234,7 @@ function rangeIn(run: Text[], start: number, end: number): Range {
 }
 
 export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(function MarkdownPreview(props, ref) {
-  const { root, file, rows, side, oldSide, text, old, version, focusHunk, step, find, spot, onFocusHunk, onOpenFile } = props;
+  const { root, file, rows, side, oldSide, text, old, version, focusHunk, find, spot, onFocusHunk, onOpenFile } = props;
   const scrollRef = useRef<HTMLDivElement>(null);
   const pageRef = useRef<HTMLDivElement>(null);
   const articleRef = useRef<HTMLElement>(null);
@@ -261,8 +246,6 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
   const [here, setHere] = useState(0);
   const [enlarged, setEnlarged] = useState<string | null>(null);
   const [bars, setBars] = useState<Bar[]>([]);
-  const [rails, setRails] = useState<Rail[]>([]);
-  const stepBlocks = useRef<{ els: HTMLElement[]; no: number }[]>([]);
   const [headings, setHeadings] = useState<Heading[]>([]);
   const headingsRef = useRef<Heading[]>([]);
   const path = file.status === "deleted" ? (file.oldPath ?? file.path) : file.path;
@@ -305,22 +288,6 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
     setBars(next);
   }, [view]);
 
-  const placeRails = useCallback(() => {
-    const article = articleRef.current;
-    const page = pageRef.current;
-    if (!article || !page) return;
-    const box = page.getBoundingClientRect();
-    const left = Math.max(RAIL_MIN, article.getBoundingClientRect().left - box.left + RAIL_FROM_TEXT[view]);
-    const next = stepBlocks.current.map(({ els, no }) => {
-      const first = railBlock(els[0]).getBoundingClientRect();
-      const end = railBlock(els[els.length - 1]).getBoundingClientRect().bottom;
-      const line = parseFloat(getComputedStyle(els[0]).lineHeight) || DISC;
-      const top = first.top - box.top + (Math.min(line, first.height) - DISC) / 2;
-      return { no, top, left, height: Math.max(DISC, end - box.top - top) };
-    });
-    setRails(next);
-  }, [view]);
-
   const leaves = useCallback(() => [...(articleRef.current?.querySelectorAll<HTMLElement>("[data-from]") ?? [])], []);
 
   const track = useCallback(() => {
@@ -354,7 +321,6 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
     const settle = () => {
       if (old) lineUp(old, article);
       measure();
-      placeRails();
       if (performance.now() < holdUntil.current) restoreSpot();
     };
     holdUntil.current = spot.current?.path === path ? performance.now() + HOLD_MS : 0;
@@ -374,7 +340,7 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
       cancelAnimationFrame(frame);
       resize.disconnect();
     };
-  }, [html, oldHtml, view, measure, placeRails, restoreSpot, path, spot]);
+  }, [html, oldHtml, view, measure, restoreSpot, path, spot]);
 
   useEffect(() => {
     const nav = outlineRef.current;
@@ -394,24 +360,6 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
       for (const el of focused) el.classList.remove("is-focus");
     };
   }, [html, oldHtml, view, focusHunk]);
-
-  useEffect(() => {
-    const steps: HTMLElement[] = [];
-    stepBlocks.current = [];
-    for (const { from, to, no } of step) {
-      const inRange = leaves().filter((el) => Number(el.dataset.from) <= to && Number(el.dataset.to) >= from);
-      for (const el of inRange) {
-        el.classList.add("is-step");
-        steps.push(el);
-      }
-      if (inRange.length) stepBlocks.current.push({ els: inRange, no });
-    }
-    placeRails();
-    return () => {
-      stepBlocks.current = [];
-      for (const el of steps) el.classList.remove("is-step");
-    };
-  }, [html, oldHtml, view, step, leaves, placeRails]);
 
   useEffect(() => {
     const page = pageRef.current;
@@ -588,15 +536,12 @@ export const MarkdownPreview = forwardRef<DiffViewHandle, MarkdownProps>(functio
                 style={{ top: bar.top, height: bar.height || undefined }}
               />
             ))}
-            {rails.map((rail, i) => (
-              <i key={i} className="md-rail" data-step={rail.no} style={{ top: rail.top, left: rail.left, height: rail.height }} />
-            ))}
             {view === "sides" && <article className="md is-old" ref={oldRef} dangerouslySetInnerHTML={{ __html: oldHtml }} />}
             <article className="md" ref={articleRef} dangerouslySetInnerHTML={{ __html: html }} />
           </div>
         </div>
       </div>
-      {enlarged && <Enlarged src={enlarged} shot={{ file: "Diagram" }} fit onClose={() => setEnlarged(null)} />}
+      {enlarged && <Enlarged src={enlarged} label="Diagram" onClose={() => setEnlarged(null)} />}
     </div>
   );
 });

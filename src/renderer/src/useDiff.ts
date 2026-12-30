@@ -101,13 +101,16 @@ export function useDiff(repo: RepoInfo | null, wantMode: CompareMode, ignoreWhit
     if (!repo) return;
     let stale = false;
     const view = `${repo.root}:${wantKey}:${ignoreWhitespace}`;
-    const [at, seen] = [writes.current, changes.current];
+    const at = writes.current;
+    let seen = changes.current;
     window.moire.diff(repo.root, wantMode, ignoreWhitespace).then(
       async (result) => {
         if (stale) return;
         await on.current.prefetch(repo.root, wantMode, result);
         if (stale) return;
         const cached = viewCache.current.get(view);
+        // This load can see an outside change before the watcher reports it, and then the other views are out of date too.
+        if (cached?.writes === at && cached.changes === changes.current && cached.result.version !== result.version) seen = ++changes.current;
         const same = cached?.writes === at && cached.result.version === result.version;
         const next = same ? (cached.changes === seen ? cached : { ...cached, changes: seen }) : { view, mode: wantMode, result, writes: at, changes: seen };
         remember(viewCache.current, view, next);

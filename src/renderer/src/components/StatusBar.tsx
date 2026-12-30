@@ -20,27 +20,11 @@ interface Props {
   zoom: number;
   hints?: boolean;
   folder?: boolean;
-  notes?: boolean;
-  walking?: boolean;
-  brief?: boolean;
-  ended?: boolean;
+  review?: { options: number; questions: number; many: boolean } | null;
   onCommand(id: CommandId): void;
 }
 
-export function StatusBar({
-  loadedAt,
-  files,
-  error,
-  actions,
-  zoom,
-  hints = true,
-  folder = false,
-  notes = false,
-  walking = false,
-  brief = false,
-  ended = false,
-  onCommand,
-}: Props) {
+export function StatusBar({ loadedAt, files, error, actions, zoom, hints = true, folder = false, review = null, onCommand }: Props) {
   const keymap = useKeymap();
   const hint = (ids: CommandId[], text: string, run = ids[0]) => {
     const bound = ids.filter((id) => keymap.keys[id].length);
@@ -94,20 +78,29 @@ export function StatusBar({
         </span>
       )}
       <span className="keys">
-        {brief && (
+        {review && (
           <span className="keys-list">
-            {ended ? hint(["prevNote"], "last step") : hint(["nextNote"], walking ? "next step" : "start")}
-            {hint(["brief"], "close")}
+            {review.options > 0 && (
+              <span className="key-hint">
+                <kbd>0–{review.options}</kbd>
+                answer
+              </span>
+            )}
+            {review.questions > 1 && hint(["nextHunk", "prevHunk"], "question")}
+            {review.options > 0 && hint(["prevStep", "nextStep"], "step", "nextStep")}
+            {review.many && hint(["prevFile", "nextFile"], "review", "nextFile")}
+            {hint(["preview"], "mark")}
+            {hint(["allFiles"], "everything else")}
+            {hint(["finish"], "finish")}
+            {hint(["review"], "diff")}
           </span>
         )}
-        {hints && !brief && (
+        {hints && !review && (
           <span className="keys-list">
             {!folder && hint(["nextHunk", "prevHunk"], "hunk")}
             {!folder && hint(["prevFile", "nextFile"], "file", "nextFile")}
-            {notes && hint(["prevNote", "nextNote"], "step", "nextNote")}
             {!folder && hint(["blinkHold"], "blink", "blink")}
             {actions && hint(["stage"], actions === "staged" ? "unstage" : "stage")}
-            {actions === "unstaged" && walking && hint(["stageChapter"], "stage chapter")}
             {actions === "unstaged" && hint(["discard"], "discard")}
             {actions && hint(["undo"], "undo")}
             {hint(["copyMarkdown"], "copy")}

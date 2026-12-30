@@ -86,7 +86,7 @@ test("? shows every key, remapped ones included, and closes with ? or Esc", asyn
   await expect(help).toBeVisible();
   await expect(help.locator(".keys-row", { has: page.getByText("Stage or unstage", { exact: true }) }).locator("kbd")).toHaveText("y");
   await expect(help.locator(".keys-row", { hasText: "First hunk" }).locator("kbd")).toHaveText("g g");
-  await expect(help.locator("h3")).toHaveText(["Navigate", "Review", "Copy", "View"]);
+  await expect(help.locator("h3")).toHaveText(["Navigate", "Review", "Copy", "View", "On a review"]);
   await shot("keys-help-light");
   const focused = page.locator(".hunk-head.is-focus .hh-range");
   const before = await focused.textContent();

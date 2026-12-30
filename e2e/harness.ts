@@ -35,16 +35,6 @@ export function configure(dir: string) {
   git("config", "commit.gpgsign", "false");
 }
 
-export const writeNotes = (repo: string, notes: unknown) => {
-  mkdirSync(join(repo, ".git", "moire"), { recursive: true });
-  writeFileSync(join(repo, ".git", "moire", "notes.json"), JSON.stringify({ format: 2, ...(notes as object) }));
-};
-
-export const writeCommitNotes = (repo: string, sha: string, notes: unknown) => {
-  mkdirSync(join(repo, ".git", "moire", "commits"), { recursive: true });
-  writeFileSync(join(repo, ".git", "moire", "commits", `${sha}.json`), JSON.stringify({ format: 2, ...(notes as object) }));
-};
-
 export const staged = (repo: string) => gitIn(repo)("diff", "--cached", "--name-only").trim().split("\n").filter(Boolean);
 
 export const appearance = (mode: "light" | "dark" | "system") => JSON.stringify({ mode, light: "light", dark: "dark", cvd: false });
@@ -55,9 +45,6 @@ export const numbered = (length: number) => {
   const body = Array.from({ length }, (_, i) => `export const v${i} = ${i};`);
   return { body, edit: (...at: number[]) => body.map((l, i) => (at.includes(i) ? l.replace(`= ${i}`, `= ${i}0`) : l)) };
 };
-
-const NAMES = ["a", "b", "c", "d", "e"];
-export const fileChapters = NAMES.map((name) => ({ title: `Chapter ${name}`, text: "Why.", ranges: [`${name}.ts`] }));
 
 export function png(width: number, height: number, [r, g, b]: number[]) {
   const chunk = (type: string, data: Buffer) => {
@@ -101,30 +88,6 @@ export function harness() {
     configure(dir);
     repo ??= dir;
     return dir;
-  };
-
-  const cleanRepo = () => {
-    const repo = initRepo();
-    for (const name of NAMES) writeFileSync(join(repo, `${name}.ts`), `export const ${name} = 1;\n`);
-    commitAllIn(repo)("init");
-    return repo;
-  };
-
-  const changedRepo = (notes: unknown) => {
-    const repo = cleanRepo();
-    for (const name of NAMES) writeFileSync(join(repo, `${name}.ts`), `export const ${name} = 2;\n`);
-    writeNotes(repo, notes);
-    return repo;
-  };
-
-  const editedRepo = (files: Record<string, [before: string | Buffer, after: string | Buffer]>, notes: unknown) => {
-    const repo = initRepo();
-    const write = writeIn(repo);
-    for (const [path, [before]] of Object.entries(files)) write(path, before);
-    commitAllIn(repo)("init");
-    for (const [path, [, after]] of Object.entries(files)) write(path, after);
-    writeNotes(repo, notes);
-    return repo;
   };
 
   const launch = async (args: string | string[] = [], { data = userData(), env, prefs, systemClipboard }: LaunchOptions = {}) => {
@@ -231,11 +194,8 @@ export function harness() {
   });
 
   return {
-    changedRepo,
-    cleanRepo,
     clipboard,
     commitAll,
-    editedRepo,
     git,
     html,
     idle,

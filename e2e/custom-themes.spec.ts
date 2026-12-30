@@ -186,8 +186,8 @@ test("saving the same mistake twice warns twice, and the menu keeps saying so", 
   save({ ...mine, colors: { a: "#fff" } });
   await open();
   await expect(page.locator(".toast.show")).toContainText("a should be a colour");
-  await page.keyboard.press(".");
-  await expect(page.locator(".toast.show")).toContainText("No agent notes");
+  await page.keyboard.press("i");
+  await expect(page.locator(".toast.show")).toContainText("No review here yet");
   save({ ...mine, colors: { a: "#ffff" } });
   await expect(page.locator(".toast.show")).toContainText("a should be a colour");
   await page.locator(".theme-btn").click();

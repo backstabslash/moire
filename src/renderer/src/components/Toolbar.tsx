@@ -24,6 +24,8 @@ export const MODE_NAMES: Record<CompareMode["kind"], string> = {
   branches: "Branch vs branch",
 };
 
+const COMMITTED: ReadonlySet<CompareMode["kind"]> = new Set(["commit", "branches"]);
+
 const MODE_ICONS: Record<CompareMode["kind"], IconName> = {
   unstaged: "unstage",
   staged: "stage",
@@ -67,8 +69,8 @@ interface Props {
   onCvd(on: boolean): void;
   onFollowSystem(on: boolean): void;
   onSearch(): void;
-  notes: { open: boolean } | null;
-  onNotes(): void;
+  review: { open: boolean } | null;
+  onReview(open: boolean): void;
 }
 
 export function Toolbar(props: Props) {
@@ -93,7 +95,7 @@ export function Toolbar(props: Props) {
         <div className="picker">
           <button className="picker-btn" aria-haspopup="listbox" aria-expanded={!!props.picker} onClick={() => props.onPicker(props.picker ? null : "main")}>
             <Icon name={MODE_ICONS[mode.kind]} />
-            <span>{MODE_NAMES[mode.kind]}</span>
+            <span>{props.review?.open && !COMMITTED.has(mode.kind) ? "Uncommitted work" : MODE_NAMES[mode.kind]}</span>
             <svg viewBox="0 0 10 6">
               <path d="M1 1l4 4 4-4" stroke="currentColor" fill="none" strokeWidth="1.4" />
             </svg>
@@ -132,7 +134,7 @@ export function Toolbar(props: Props) {
               <path d="M10.3 10.3L14 14" />
             </svg>
           </button>
-          {!folder && (
+          {!folder && !props.review?.open && (
             <>
               <div className="seg" role="group" aria-label="Scope" data-tip={offInPreview}>
                 <button aria-pressed={scope === "changed"} disabled={props.previewing} onClick={() => props.onScope("changed")}>
@@ -175,12 +177,16 @@ export function Toolbar(props: Props) {
               Whitespace hidden
             </button>
           )}
-          {props.notes && (
-            <div className="seg">
-              <button aria-pressed={props.notes.open} data-tip={props.notes.open ? "Hide agent notes" : "Show agent notes"} onClick={props.onNotes}>
-                <Icon name="notes" />
-                <span className="lbl">Notes</span>
-                <Key id="notes" />
+          {props.review && (
+            <div className="seg" role="group" aria-label="Page">
+              <button aria-pressed={props.review.open} onClick={() => props.onReview(true)}>
+                <Icon name="review" />
+                <span className="lbl">Review</span>
+              </button>
+              <button aria-pressed={!props.review.open} onClick={() => props.onReview(false)}>
+                <Icon name="changes" />
+                <span className="lbl">Diff</span>
+                <Key id="review" />
               </button>
             </div>
           )}

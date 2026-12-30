@@ -1,7 +1,7 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-import { harness, lines, numbered, staged, writeCommitNotes, writeNotes } from "./harness";
+import { harness, lines, numbered, staged } from "./harness";
 
 const { commitAll, git, initRepo, launch, shots } = harness();
 let repo: string;
@@ -21,8 +21,7 @@ test.beforeAll(async () => {
   save("base");
   git("checkout", "-q", "-b", "feature");
   write("a.ts", edit({ 4: "export const v4 = 40;" }));
-  const one = save("first step");
-  writeCommitNotes(repo, one, { summary: "First", chapters: [{ title: "Raises v4", text: "Raises it.", ranges: [{ path: "a.ts", lines: [5, 5] }] }] });
+  save("first step");
   write("a.ts", "// top\n// top\n" + edit({ 4: "export const v4 = 40;", 30: "export const v30 = 300;" }));
   write("a.test.ts", 'it("adds", () => {\n  expect(add(1, 2)).toBe(3);\n  expect(add(2, 2)).toBe(5);\n});\n');
   save("second step");
@@ -48,16 +47,6 @@ test("a bare revision runs through to the working tree, and the branch picker ca
   await page.getByLabel("Branch to review").selectOption(":working-tree");
   await page.locator(".branch-form .btn").click();
   await expect(page.locator(".file")).toHaveCount(3);
-});
-
-test("notes from each commit are stitched together and placed on today's lines", async () => {
-  const panel = page.locator(".notes-panel");
-  await expect(panel.locator(".chapter-from")).toContainText(["first step"]);
-  await expect(panel.locator(".chapter-title")).toHaveText(["Raises v4"]);
-  await expect(panel.locator(".notes-cover")).toHaveText("Notes for 1 of 2 commits");
-  await expect(panel.locator(".uncovered button > span:last-of-type")).toHaveText(["a.ts", "a.test.ts", "fresh.ts"]);
-  await panel.locator(".chapter-head").click();
-  await expect(panel.locator(".stop-where")).toHaveText("a.ts:7");
 });
 
 test("invisible characters and trailing whitespace are marked on changed lines, leaving the text as it is", async () => {
@@ -89,11 +78,6 @@ test("ignoring whitespace hides those changes, says so, and turns staging off", 
   await expect(page.locator('.file[data-path="a.test.ts"]')).toBeVisible();
   await page.keyboard.press("w");
   await expect(page.locator(".tool-chip")).toHaveText("Whitespace hidden");
-  writeNotes(repo, { chapters: [{ title: "Reindent", text: "", ranges: ["a.test.ts"] }] });
-  const chapter = page.locator(".chapter", { hasText: "Reindent" });
-  await expect(chapter).not.toHaveClass(/is-done/);
-  await chapter.locator(".chapter-head").click();
-  await expect(page.locator(".toast.show")).toContainText("Whitespace is hidden, so a.test.ts has nothing to show");
   await page.keyboard.press("1");
   await expect(page.locator('.file[data-path="a.test.ts"]')).toHaveCount(0);
   await page.locator('.file[data-path="a.ts"]').click();

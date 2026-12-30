@@ -9,7 +9,6 @@ import { modeNote } from "../model/modes";
 import { type NameParts, renameParts } from "../model/rename";
 import { FOLD_STEP, hunkSpans, type HunkSpan, type Layout, type LineRow, type Row, type Side } from "../model/rows";
 import { PREVIEW_VIEWS, type PreviewChoice, type PreviewKind, type PreviewView, readOnly, resolveView } from "../model/preview";
-import { type Mark, type RowNote, rowNotes } from "../model/notes";
 import type { Find, Hit } from "../model/search";
 import { type Col, changedRefs, hunkRefs } from "../model/selection";
 import type { Range } from "../model/words";
@@ -84,7 +83,6 @@ interface Props {
   onLineMenu(row: LineRow, side: "a" | "b" | null, event: React.MouseEvent): void;
   onStub(action: "undo" | "view", line: number): void;
   notice?: React.ReactNode;
-  notes?: { marks: Mark[]; chapter: number | null; stop: number | null } | null;
   onRevealFolder?(dir: string): void;
 }
 
@@ -146,7 +144,6 @@ export const DiffView = forwardRef<DiffViewHandle, Props>(function DiffView(prop
     onLineMenu,
     onStub,
     notice,
-    notes,
     onRevealFolder,
   } = props;
   const layout = file.status === "unchanged" || preview?.kind === "markdown" ? "unified" : preview ? "split" : props.layout;
@@ -173,14 +170,6 @@ export const DiffView = forwardRef<DiffViewHandle, Props>(function DiffView(prop
   }, [file.path]);
   const selectionEndRows = useRef<number[]>([]);
   const spans = useMemo(() => hunkSpans(rows), [rows]);
-  const marks = notes?.marks;
-  const openChapter = notes?.chapter ?? null;
-  const openStop = notes?.stop ?? null;
-  const previewStep = useMemo(
-    () => (marks ?? []).filter((m) => m.lead === openStop).map((m) => ({ from: m.start, to: m.end, no: m.chapter + 1 })),
-    [marks, openStop],
-  );
-  const notesByRow = useMemo(() => (marks ? rowNotes(rows, marks, openChapter, openStop) : null), [rows, marks, openChapter, openStop]);
   const virtualizer = useVirtualizer({
     count: rows.length,
     getScrollElement: () => scrollRef.current,
@@ -515,7 +504,6 @@ export const DiffView = forwardRef<DiffViewHandle, Props>(function DiffView(prop
           view={markdownView}
           version={preview.version}
           focusHunk={focusHunk}
-          step={previewStep}
           find={find}
           spot={readSpot}
           onFocusHunk={onFocusHunk}
@@ -526,7 +514,7 @@ export const DiffView = forwardRef<DiffViewHandle, Props>(function DiffView(prop
         <div className="scroller diff-scroller" ref={scrollRef} onScroll={record} onWheel={() => (restore.current = null)}>
           <div
             ref={diffRef}
-            className={`diff${onlyB ? " only-b" : file.status === "deleted" ? " only-a" : ""}${marks ? " has-notes" : ""}`}
+            className={`diff${onlyB ? " only-b" : file.status === "deleted" ? " only-a" : ""}`}
             data-pick={pick}
             style={{ height: virtualizer.getTotalSize(), "--digits": digits } as React.CSSProperties}
             onCopy={copyText}
@@ -552,7 +540,6 @@ export const DiffView = forwardRef<DiffViewHandle, Props>(function DiffView(prop
                   copyable={row.t === "hunk" && picked.has(row.hunk)}
                   blinking={!!blink && "hunk" in row && row.hunk === blink.hunk}
                   styles={styles}
-                  note={notesByRow?.[item.index] ?? null}
                   onExpand={onExpand}
                   onFocusHunk={onFocusHunk}
                   onAct={onAct}
@@ -793,7 +780,6 @@ interface RowProps {
   copyable: boolean;
   blinking: boolean;
   styles: boolean;
-  note: RowNote | null;
   onExpand(key: string): void;
   onFocusHunk(hunk: number): void;
   onAct(action: StageAction, target: number | "file"): void;
@@ -839,7 +825,6 @@ const RowView = memo(function RowView(props: RowProps) {
     copyable,
     blinking,
     styles,
-    note,
     onExpand,
     onFocusHunk,
     onAct,
@@ -1037,7 +1022,7 @@ const RowView = memo(function RowView(props: RowProps) {
         );
       }
       return (
-        <div className={`row split${row.faded ? " is-staged" : ""}${doneClass(row)}${note ? ` ${note.cls}` : ""}`}>
+        <div className={`row split${row.faded ? " is-staged" : ""}${doneClass(row)}`}>
           <SplitCell
             side="a"
             line={row.a}
@@ -1058,7 +1043,6 @@ const RowView = memo(function RowView(props: RowProps) {
             current={found.curB}
             styles={styles}
           />
-          {note && <NoteRail note={note} />}
         </div>
       );
     case "uni": {
@@ -1066,7 +1050,7 @@ const RowView = memo(function RowView(props: RowProps) {
       const toks = row.kind === "del" ? tokens?.[0] : tokens?.[1];
       const line = row.line.sel ? { "data-line": row.line.sel, "data-col": "u" } : {};
       return (
-        <div className={`row uni${row.faded ? " is-staged" : ""}${doneClass(row)}${note ? ` ${note.cls}` : ""}`}>
+        <div className={`row uni${row.faded ? " is-staged" : ""}${doneClass(row)}`}>
           <div className={`ln a ${cls}`} {...line}>
             {row.a ?? ""}
           </div>
@@ -1087,21 +1071,11 @@ const RowView = memo(function RowView(props: RowProps) {
               />
             </div>
           </div>
-          {note && <NoteRail note={note} />}
         </div>
       );
     }
   }
 });
-
-function NoteRail({ note: { mark, first } }: { note: RowNote }) {
-  const no = mark.chapter + 1;
-  return (
-    <i className="note-rail" data-tip={`Chapter ${no}: ${mark.title}`}>
-      {first && <b>{no}</b>}
-    </i>
-  );
-}
 
 interface CellProps {
   side: "a" | "b";

@@ -7,7 +7,7 @@ import { markdownPage } from "./markdown";
 import { changeMarks } from "./preview";
 import { markChanges, oldCuts } from "./redline";
 
-const DOCS = ["README.md", "CLAUDE.md", "skills/moire-notes/SKILL.md"];
+const DOCS = ["README.md", "CLAUDE.md", "skills/moire-review/SKILL.md"];
 const ROUNDS = 12;
 
 let seed = 1;

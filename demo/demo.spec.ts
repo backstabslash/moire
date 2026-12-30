@@ -9,7 +9,7 @@ const OUT = resolve(process.env.MOIRE_DEMO_OUT ?? "demo");
 const SIZE = { width: 1200, height: 760 };
 const SIDEBAR = 205;
 const BAND = 38;
-const SCENES = ["Read why.", "Keep what's right.", "Throw out what isn't.", "See it your way."];
+const SCENES = ["Read what changed.", "Settle what matters.", "Throw out what isn't right.", "See it your way."];
 const INKS = ["var(--ink)", "var(--b-ink)", "var(--a-ink)", "var(--ink)"];
 const THEMES: Record<string, string[]> = { light: ["Ledger", "Lightbox", "Gypsum"], dark: ["Phosphor", "Cyanotype", "Safelight"] };
 
@@ -84,10 +84,6 @@ async function pickThemes(names: string[], each: (name: string) => Promise<void>
   await page.keyboard.press("Escape");
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await hidden.evaluate((el) => (el as HTMLElement).remove());
-}
-
-async function readStep() {
-  await hold(readTime((await page.locator(".caption-text").textContent())!));
 }
 
 async function scene(index: number) {
@@ -274,7 +270,7 @@ function encode(frames: { file: string; t: number }[], dir: string, name: string
 async function launch(theme: string) {
   const work = mkdtempSync(join(tmpdir(), "moire-demo-"));
   const repo = join(work, "ratelimit");
-  makeDemoRepo(repo);
+  makeDemoRepo(repo, "burst");
   const prefs = {
     appearance: JSON.stringify({ mode: theme, light: "light", dark: "dark", cvd: false }),
     layout: "unified",
@@ -282,7 +278,6 @@ async function launch(theme: string) {
     mode: "unstaged",
     file: "src/limiter.ts",
     sidebar: String(SIDEBAR),
-    "notes-width": "270",
     markdownView: "changes",
   };
   const app = await electron.launch({
@@ -291,8 +286,7 @@ async function launch(theme: string) {
   });
   page = await app.firstWindow();
   await app.evaluate(({ BrowserWindow }, size) => BrowserWindow.getAllWindows()[0].setContentSize(size.width, size.height), SIZE);
-  await expect(page.locator(".file.is-active .name")).toHaveText("limiter.ts");
-  await expect(page.locator(".brief")).toBeVisible();
+  await expect(page.locator(".rv-page h1")).toBeVisible();
   await quietChrome();
   return { app, work };
 }
@@ -313,34 +307,31 @@ async function demo(theme: string, name: string, mp4 = false) {
     const { pause, stop } = await record(cdp, frames);
     await hold(500);
 
-    await say("The agent's brief", 4000);
-    await hold(readTime((await page.locator(".brief-lead").textContent())!));
-
-    await click(page.getByRole("button", { name: "Start the walkthrough" }));
-    await say("Start the walkthrough");
-    await glide(QUIET, 350);
-    await readStep();
-    await press(".", "Next step", 0);
-    await readStep();
+    await say("What you got, in one page", 4000);
+    await hold(readTime((await page.locator(".rv-page h1").textContent())!));
 
     await scene(1);
-    await click(page.getByRole("button", { name: "Stage this chapter" }));
-    await say("Stage this chapter");
-    await glide(QUIET, 300);
-    await expect(page.locator(".file.is-active .name")).toHaveText("client.ts");
-    await lineNumber(lineOf("src/client.ts", "return first")).waitFor();
-    await spot(page.locator(".caption"), row(lineOf("src/client.ts", "return first")));
-    await press("Shift+B", "Blink old and new", 0);
-    await readStep();
-    await press("Escape");
-    await clearSpot();
-    await press("Shift+C", "Stage the chapter", 800);
+    await click(page.locator(".rv-tab").first());
+    await say("Only what you can settle", 2500);
+    await hold(1500);
+    const slider = page.getByRole("slider");
+    await slider.focus();
+    for (let i = 0; i < 3; i++) {
+      await page.keyboard.press("ArrowRight");
+      await hold(600);
+    }
+    await press(".", "Follow it through the code", 1400);
+    await press(".", undefined, 1200);
+    await press("1", "Go with the agent's pick", 2600);
+    await press("0", "Or keep it as it is", 2400);
 
     await scene(2);
-    await say("Not in any chapter", readTime("Not in any chapter"));
-    await click(page.locator(".uncovered button", { hasText: "limiter.ts" }));
+    await press("i", "The diff is a key away", 500);
+    await click(page.locator('.file[data-path="src/limiter.ts"]'));
     const login = lineOf("src/limiter.ts", '"/login"');
-    await lineNumber(login).waitFor();
+    // Rows off screen aren't in the page, so the way there is by hunk.
+    for (let i = 0; i < 6 && !(await lineNumber(login).isVisible()); i++) await press("j", undefined, 400);
+    await lineNumber(login).waitFor({ timeout: 3000 });
     await hold(900);
     await click(lineNumber(login));
     await glide(QUIET, 300);
@@ -351,9 +342,8 @@ async function demo(theme: string, name: string, mp4 = false) {
     await press("x", "Discard it, u undoes it", 1100);
 
     await scene(3);
-    await click(page.locator(".stop-where", { hasText: "README.md" }));
+    await click(page.locator('.file[data-path="README.md"]'));
     await hold(200);
-    await press("Shift+I");
     // The diagram shows its source until it renders, which only looks like a glitch.
     pause(true);
     await press("m", "Preview what changed", 0);
@@ -363,8 +353,7 @@ async function demo(theme: string, name: string, mp4 = false) {
     await hold(1500);
     await say("Twelve themes, or your own", readTime("Twelve themes, or your own"));
     await pickThemes(THEMES[theme], () => hold(900));
-    await press("Shift+C", "Stage what you read", 1000);
-    await press("Shift+S", "Stage the renames and tests", 300);
+    await press("Shift+S", "Stage the rest", 300);
     await scene(SCENES.length);
     await hold(2800);
     const recorded = await stop();

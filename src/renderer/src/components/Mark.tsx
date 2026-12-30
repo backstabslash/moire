@@ -52,11 +52,3 @@ export function Registered({ state, label }: { state: "full" | "partial"; label?
     </svg>
   );
 }
-
-export function Lined({ state }: { state: "full" | "partial" }) {
-  return (
-    <svg className={`lined lined-${state}`} viewBox="0 0 10 10" aria-hidden="true">
-      <path d={state === "full" ? "M1 1.5h8M1 4.5h8M1 7.5h8" : "M1 1.5h8M1 4.5h8M1 9 9 6"} />
-    </svg>
-  );
-}

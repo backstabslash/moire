@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { COMMAND_IDS, COMMANDS, GROUPS, strokeLabel } from "../../../shared/keymap";
+import { type CommandId, COMMAND_IDS, COMMANDS, GROUPS, keyLabel, strokeLabel } from "../../../shared/keymap";
 import { MAC, useKeymap } from "./Key";
+
+// The same keys mean other things while a review is open.
+const ON_A_REVIEW: [CommandId[], string][] = [
+  [["nextHunk", "prevHunk"], "Next or previous question"],
+  [["nextStep", "prevStep"], "Next or previous step"],
+  [["nextFile", "prevFile"], "Next or previous review"],
+  [["preview"], "Mark a line to ask about"],
+  [["allFiles"], "Everything else"],
+  [["undo"], "Undo an answer"],
+  [["finish"], "Copy for the agent, or accept"],
+  [["review"], "Back to the diff"],
+];
 
 interface Props {
   hints: boolean;
@@ -51,6 +63,21 @@ export function KeysHelp({ hints, onHints, onClose, onEdit }: Props) {
             ))}
           </section>
         ))}
+        <section>
+          <h3>On a review</h3>
+          <div className="keys-row">
+            <span>Answer the question</span>
+            <span>
+              <kbd>0–9</kbd>
+            </span>
+          </div>
+          {ON_A_REVIEW.map(([ids, label]) => (
+            <div className="keys-row" key={label}>
+              <span>{label}</span>
+              <span>{ids.map((id) => keyLabel(keymap, id, MAC) && <kbd key={id}>{keyLabel(keymap, id, MAC)}</kbd>)}</span>
+            </div>
+          ))}
+        </section>
       </div>
       <div className="keys-foot">
         <label className="keys-hints">

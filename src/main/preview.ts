@@ -3,7 +3,7 @@ import { extname } from "node:path";
 import { protocol } from "electron";
 import type { SideInfo } from "../shared/types";
 import { readBlob } from "./git";
-import { screenshotPath } from "./notes";
+import { picturePath } from "./reviews";
 
 const IMAGE_LIMIT = 50 * 1024 * 1024;
 const TYPES: Record<string, string> = {
@@ -33,7 +33,7 @@ export function handlePreviewProtocol(): void {
   protocol.handle("moire", async (req) => {
     const url = new URL(req.url);
     const q = url.searchParams;
-    if (url.host === "media") return screenshot(q.get("root") ?? "", q.get("file") ?? "");
+    if (url.host === "media") return picture(q.get("root") ?? "", q.get("file") ?? "");
     const type = TYPES[extname(q.get("path") ?? "").toLowerCase()];
     const kind = q.get("side");
     const root = q.get("root") ?? "";
@@ -52,8 +52,8 @@ const image = (buf: Buffer, type: string) =>
     headers: { "Content-Type": type, "X-Content-Type-Options": "nosniff", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" },
   });
 
-async function screenshot(root: string, file: string): Promise<Response> {
-  const path = roots.has(root) ? await screenshotPath(root, file) : null;
+async function picture(root: string, file: string): Promise<Response> {
+  const path = roots.has(root) ? await picturePath(root, file) : null;
   const st = path ? await lstat(path).catch(() => null) : null;
   if (!path || !st?.isFile() || st.size > IMAGE_LIMIT) return new Response(null, { status: 404 });
   return image(await readFile(path), TYPES[extname(file).toLowerCase()]);

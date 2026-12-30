@@ -199,64 +199,134 @@ export interface ClashDiff {
   sizes: [number, number];
 }
 
-export interface NoteRange {
+// Code the review points at: in the review's own snapshot, unless it names a commit or another repo.
+export interface CodeRef {
   path: string;
-  lines?: [number, number];
-  code?: string;
-  note?: string;
-  warn?: boolean;
+  lines: [number, number];
+  code: string;
+  repo?: string;
+  commit?: string;
 }
 
-export interface NoteSection {
-  title?: string;
-  body?: string;
-  before?: string;
-  after?: string;
+export interface ReviewLine {
+  say: string;
+  ref?: CodeRef;
+  paths: string[];
 }
 
-export interface Chapter {
+export type Block = { caption?: string } & (
+  | { type: "slider"; label: string; stops: number[]; before: number[]; after: number[]; start: number; ok: string; bad: string }
+  | { type: "count"; unit: string; before: number; after: number }
+  | { type: "time"; unit: string; from: string; to: string; before: number[]; after: number[]; beforeSay: string; afterSay: string }
+  | { type: "table"; head: string[]; rows: string[][] }
+  | { type: "text"; before?: string; after?: string }
+  | { type: "pictures"; before?: string; after?: string }
+  | { type: "drawing"; svg: string; alt: string }
+  | { type: "problem"; why: string }
+);
+
+export interface ReviewOption {
+  do: string;
+  cost?: string;
+}
+
+export interface ReviewStep {
+  say: string;
+  value?: string;
+  ref?: CodeRef;
+}
+
+export interface DoneFix {
+  was?: string;
+  now: string;
+  ref?: CodeRef;
+}
+
+export interface Point {
+  id: string;
+  tab: string;
+  ask: string;
+  situation: string;
+  example?: string;
+  show?: Block;
+  options: ReviewOption[];
+  pick: number | null;
+  because?: string;
+  steps: ReviewStep[];
+  done?: DoneFix;
+}
+
+export interface Related {
+  say: string;
+  repo?: string;
+  path?: string;
+  review?: string;
+}
+
+export interface Review {
+  id: string;
   title: string;
-  text: string;
-  warn?: boolean;
-  skim?: boolean;
-  carries?: boolean;
-  sections?: NoteSection[];
-  ranges: NoteRange[];
-  from?: ChapterSource;
-  screenshots?: Screenshot[];
+  worktree?: string;
+  head?: string;
+  start: string;
+  end: string;
+  after?: string;
+  updates: string[];
+  byAuthor: boolean;
+  briefOnly: boolean;
+  brief: {
+    asked?: string;
+    delivered: string;
+    how: ReviewLine[];
+    state?: string;
+    todo: string[];
+    related: Related[];
+    show: Block[];
+    missing: string[];
+    extra: string[];
+  };
+  points: Point[];
+  fix: ReviewLine[];
+  rest: ReviewLine[];
 }
 
-export interface Screenshot {
-  file: string;
-  caption?: string;
-  version?: number;
-  stale?: boolean;
-  missing?: boolean;
+export type PointAnswer = { asked: string } & ({ option: number; text: string } | { own: string });
+
+export interface Seen {
+  end: string;
+  updates: number;
+  done: string[];
 }
 
-export interface NotesIntro {
-  summary?: string;
-  asked?: string;
-  decisions?: string[];
-  sections?: NoteSection[];
+export interface Answers {
+  points: Record<string, PointAnswer>;
+  back: Record<string, { text: string; done: string }>;
+  marks: Record<string, string>;
+  todo: string[];
+  // What the agent was last sent for each question, and the state the question was in then.
+  told: Record<string, { text: string; about: string }>;
+  looked?: Seen;
+  sent?: Seen;
+  accepted?: Seen & { edited?: Record<string, string> };
 }
 
-export interface ChapterSource extends NotesIntro {
-  short?: string;
-  subject: string;
+export interface ShownReview {
+  review: Review;
+  answers: Answers;
+  unreadAnswers?: string;
+  problems: string[];
+  files: string[];
+  unmentioned: string[];
+  drifted: string[];
+  versions: Record<string, string>;
+  sinceLooked: string[];
+  badRefs: Record<string, string>;
+  pictures: Record<string, number>;
+  gone: boolean;
+  commit?: { sha: string; short: string; subject: string };
 }
 
-export interface AgentNotes extends NotesIntro {
-  chapters: Chapter[];
-}
-
-export type Placement = { start: number; end: number } | "lost" | "all";
-
-export interface NotesFile {
-  path: string;
-  notes: AgentNotes | null;
-  problem?: string;
-  placed?: Placement[][];
-  standing?: number[][];
-  commits?: { noted: number; total: number };
+export interface ReviewList {
+  reviews: ShownReview[];
+  broken: { id: string; error: string }[];
 }

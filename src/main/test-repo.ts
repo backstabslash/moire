@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll } from "vitest";
-import type { DiffLine, FileDiff, Hunk } from "../shared/types";
+import type { DiffLine, Hunk } from "../shared/types";
 
 // Exec bits, symlinks, tabs in names and sh scripts don't work on Windows.
 export const WIN = process.platform === "win32";
@@ -25,6 +25,7 @@ export function makeRepo() {
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.com");
   git("config", "commit.gpgsign", "false");
+  git("config", "core.autocrlf", "false");
   const write = (path: string, content: string | Buffer) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), content);
@@ -59,7 +60,3 @@ export function diffHunk(oldStart: number, body: string[], newStart = oldStart):
   });
   return { oldStart, oldLines: oldNo - oldStart, newStart, newLines: newNo - newStart, header: "", lines };
 }
-
-export const chapterText = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`);
-export const chapterHunks = [diffHunk(10, ["-line 10", "+line ten"]), diffHunk(20, ["-line 20"], 19), diffHunk(25, ["+extra"])];
-export const chapterFile: FileDiff = { path: "a.ts", status: "modified", binary: false, additions: 2, deletions: 2, hunks: chapterHunks };

@@ -19,15 +19,6 @@ export function firstTime(list: string, key: string): boolean {
   return true;
 }
 
-const stopsSaved = (): Record<string, number> => JSON.parse(localStorage.getItem("moire.walks") ?? "{}") as Record<string, number>;
-
-export const savedStop = (key: string): number | null => stopsSaved()[key] ?? null;
-
-export function saveStop(key: string, stop: number) {
-  const { [key]: _, ...others } = stopsSaved();
-  localStorage.setItem("moire.walks", JSON.stringify(Object.fromEntries([...Object.entries(others), [key, stop]].slice(-20))));
-}
-
 export function useStoredText(key: string) {
   const [value, setValue] = useState(() => localStorage.getItem(`moire.${key}`) ?? "");
   useEffect(() => {

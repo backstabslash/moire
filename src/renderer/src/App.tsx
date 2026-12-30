@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { buildKeymap, command, type CommandId, lookup } from "../../shared/keymap";
-import type { CompareMode, FileContents, FileDiff, Hunk, LineRef, NoteRange, NotesFile, Placement, RepoInfo, StageAction, Upstream } from "../../shared/types";
+import type { CodeRef, CompareMode, FileContents, FileDiff, Hunk, LineRef, RepoInfo, StageAction, Upstream } from "../../shared/types";
 import { CommitBox } from "./components/CommitBox";
 import { CommitHead } from "./components/CommitHead";
 import { CommandPalette } from "./components/CommandPalette";
@@ -14,11 +14,10 @@ import { HoverTip } from "./components/HoverTip";
 import { ClashBar, ClashView, DropFoot, DropSlots, DropStyle, ghostTree } from "./components/FilesIn";
 import { Key, keyText, MAC, setKeymap, useKeymap } from "./components/Key";
 import { KeysHelp } from "./components/KeysHelp";
-import { Brief } from "./components/Brief";
-import { NOTES_WIDTH, NotesPanel } from "./components/NotesPanel";
-import { StepCaption } from "./components/StepCaption";
 import { EditorPicker } from "./components/EditorPicker";
 import { RepoPicker } from "./components/RepoPicker";
+import { ReviewList } from "./components/ReviewList";
+import { type ReviewHandle, ReviewPage } from "./components/ReviewPage";
 import { SearchBar } from "./components/SearchBar";
 import { StagedNotice, StageProgress } from "./components/StageProgress";
 import { type FilesView, type Reveal, SIDE_WIDTH, Sidebar } from "./components/Sidebar";
@@ -32,42 +31,12 @@ import { fileKey as fileKeyOf, fuzzyMatch, hashString, orderFiles, remember } fr
 import { hiddenLines } from "./model/invisible";
 import { langFor } from "./model/lang";
 import { hasTwoVersions, markdownTooBig, PREVIEW_CHOICES, PREVIEW_VIEWS, previewOf, type PreviewChoice, readOnly, resolveView } from "./model/preview";
-import { buildRows, followHunk, hunkChanges, type Layout, type LineRow, notUtf8, type Row, type Scope, splitLines, type Stub, withStubs } from "./model/rows";
-import {
-  bordersDeletion,
-  type ChapterTarget,
-  type Placed,
-  chapterRefs,
-  chapterSize,
-  firstUncovered,
-  placeRange,
-  rangeStaged,
-  uncovered,
-} from "../../shared/chapters";
-import {
-  captionOf,
-  firstStopLeft,
-  holdsMultilineText,
-  hunkAt,
-  leadOf,
-  lineKeys,
-  type Mark,
-  nextStep,
-  nextStop,
-  rowOfLine,
-  rowToShow,
-  sameStop,
-  shapeOf,
-  type Skim,
-  skimOf,
-  type Stop,
-  stopsOf,
-  whitespaceOnly,
-} from "./model/notes";
+import { buildRows, followHunk, hunkChanges, type Layout, type LineRow, notUtf8, type Row, type Scope, type Stub, withStubs } from "./model/rows";
 import { copyCode, copyMarkdown, copySide } from "./model/copy";
 import { strokeOf, sameKey } from "./model/keyboard";
 import { type Col, carryKeys, changedRefs, hunkChange, hunkOfKey, hunkRefs, isPicked, lineKey } from "./model/selection";
 import { type Hit, hitKeys, hitRow } from "./model/search";
+import { plural, stageOf } from "./model/review";
 import { type ThemeId, toneOf } from "./model/themes";
 import { flipTone, followSystem, pickTheme, readAppearance, themeShown } from "./model/appearance";
 import { useDiff } from "./useDiff";
@@ -75,7 +44,8 @@ import { isIgnored, useFilesIn } from "./useFilesIn";
 import { useSearch } from "./useSearch";
 import { type SelectHow, useSelection } from "./useSelection";
 import { usePresets } from "./usePresets";
-import { firstTime, savedStop, saveStop, usePins, useShared, useStored, useStoredNumber, useStoredText } from "./useStored";
+import { useReviews } from "./useReviews";
+import { firstTime, usePins, useShared, useStored, useStoredNumber, useStoredText } from "./useStored";
 import { useTree } from "./useTree";
 
 type SimpleMode = "unstaged" | "staged" | "all";
@@ -84,8 +54,8 @@ const BLINK_MS = 650;
 const SEQUENCE_MS = 1000;
 const PREV_FILE_HOLD_MS = 100;
 const SPLIT_MIN_DIFF_WIDTH_PX = 1000;
+const ZOOM_SETTLES_MS = 1000;
 const MIN_DIFF_WIDTH_PX = 360;
-const WALK_MIN_DIFF_WIDTH_PX = 560;
 const REMEMBERED_REPOS = 50;
 const FOLDER_MODE: CompareMode = { kind: "all" };
 const GIT_ONLY: CommandId[] = [
@@ -102,34 +72,27 @@ const GIT_ONLY: CommandId[] = [
   "undo",
   "allFiles",
   "ignoreWhitespace",
-  "notes",
-  "brief",
-  "stageChapter",
-  "nextNote",
-  "prevNote",
+  "review",
+  "nextStep",
+  "prevStep",
   "pasteFiles",
 ];
-// With the brief up no diff is showing, so any other command would act on lines you can't see.
-const BRIEF_KEEPS: readonly CommandId[] = [
-  "brief",
-  "undo",
-  "nextNote",
-  "prevNote",
-  "nextPlace",
-  "prevPlace",
-  "filterFiles",
+// With a review up no diff is showing, so any other command would act on lines you can't see.
+const REVIEW_KEEPS: readonly CommandId[] = [
+  "review",
   "help",
   "palette",
   "theme",
-  "unstaged",
-  "staged",
-  "all",
   "commit",
   "branches",
   "compare",
+  "unstaged",
+  "staged",
+  "all",
   "refresh",
   "openRepo",
   "recentRepos",
+  "chooseEditor",
   "editKeys",
   "editThemes",
   "zoomIn",
@@ -142,8 +105,6 @@ const COMPARE_KEYS: ReadonlySet<CommandId> = new Set<CommandId>(["unstaged", "st
 const SIDES: Record<string, OldAndNewSide> = { unstaged: ["index", "worktree"], staged: ["head", "index"], all: ["head", "worktree"] };
 
 const outdated = (stubs: Stub[]) => (stubs.some((s) => s.undoable) ? stubs.map((s) => (s.undoable ? { ...s, undoable: false } : s)) : stubs);
-const placeAgainstShownOrWorktree = (r: NoteRange, shownLines: string[] | null, placedWithNotes: Placement | undefined): Placement =>
-  shownLines ? placeRange(r, shownLines) : (placedWithNotes ?? placeRange(r, null));
 
 interface Shown {
   root: string;
@@ -196,34 +157,11 @@ export function App() {
   const wantMode = useMemo<CompareMode>(() => (folder ? FOLDER_MODE : (special ?? { kind: simpleMode })), [folder, special, simpleMode]);
   const [layout, setLayout] = useStored<Layout>("layout", "split", ["split", "unified"]);
   const [sideWidth, setSideWidth] = useStoredNumber("sidebar", SIDE_WIDTH.initial, SIDE_WIDTH.min, SIDE_WIDTH.max);
-  const [notesWidth, setNotesWidth] = useStoredNumber("notes-width", NOTES_WIDTH.initial, NOTES_WIDTH.min, NOTES_WIDTH.max);
   const [winWidth, setWinWidth] = useState(innerWidth);
   const side = Math.max(SIDE_WIDTH.min, Math.min(sideWidth, Math.round(winWidth / 2), winWidth - MIN_DIFF_WIDTH_PX));
-  const [notesFile, setNotesFile] = useState<NotesFile | null>(null);
-  const [notesPref, setNotesPref] = useStored<"on" | "off">("notes", "on", ["on", "off"]);
-  const [stopAt, setStopAt] = useState<number | null>(null);
-  const [briefShown, setBriefShown] = useState(false);
-  const [briefEnded, setBriefEnded] = useState(false);
-  const [captionOff, setCaptionOff] = useState(false);
-  const agentNotes = notesFile?.notes?.chapters.length ? notesFile.notes : null;
-  const [walkedNotes, setWalkedNotes] = useState(agentNotes);
-  if (walkedNotes !== agentNotes) {
-    setWalkedNotes(agentNotes);
-    if (stopAt !== null) setStopAt(walkedNotes && agentNotes ? sameStop(walkedNotes, agentNotes, stopAt) : null);
-  }
-  const briefOpen = briefShown && !!agentNotes;
-  const notesFit = winWidth - side - NOTES_WIDTH.min >= MIN_DIFF_WIDTH_PX;
-  const [notesAnyway, setNotesAnyway] = useState(false);
-  const walkRoom = winWidth - side - Math.min(notesWidth, Math.max(NOTES_WIDTH.min, winWidth - side - MIN_DIFF_WIDTH_PX)) >= WALK_MIN_DIFF_WIDTH_PX;
-  if (notesAnyway && walkRoom) setNotesAnyway(false);
-  const notesShown = !!agentNotes && notesPref === "on" && notesFit && (walkRoom || stopAt === null || notesAnyway);
-  const notesOpen = notesShown && !briefOpen;
-  const stops = useMemo(() => (agentNotes ? stopsOf(agentNotes) : []), [agentNotes]);
-  const currentStop = stopAt !== null && stopAt < stops.length ? stopAt : null;
-  const notesRoom = Math.max(NOTES_WIDTH.min, winWidth - side - MIN_DIFF_WIDTH_PX);
-  const shownNotesWidth = Math.min(notesWidth, notesRoom);
-  // The brief covers the panel for now, so the layout stays the one the diff comes back to.
-  const narrow = winWidth - side - (notesShown ? shownNotesWidth : 0) < SPLIT_MIN_DIFF_WIDTH_PX;
+  const [page, setPage] = useState<"review" | "diff">("diff");
+  const [reviewId, setReviewId] = useState<string | null>(null);
+  const narrow = winWidth - side < SPLIT_MIN_DIFF_WIDTH_PX;
   const [splitAnyway, setSplitAnyway] = useState(false);
   if (splitAnyway && !narrow) setSplitAnyway(false);
   const autoUnified = layout === "split" && narrow && !splitAnyway;
@@ -244,6 +182,7 @@ export function App() {
   const [appearance, setAppearance] = useShared("appearance", readSavedAppearance);
   const systemTone = useSystemTone();
   const theme = themeShown(appearance, systemTone, themes);
+  const shownTheme = `${theme}:${appearance.cvd}`;
   const chooseTheme = (id: ThemeId) => setAppearance((a) => pickTheme(a, id, systemTone, themes));
   const [codeFont, setCodeFont] = useStoredText("code-font");
   const [codeSize, setCodeSize] = useStoredNumber("code-size", CODE_SIZE.initial, CODE_SIZE.min, CODE_SIZE.max);
@@ -251,19 +190,14 @@ export function App() {
   const [hideStaged, setHideStaged] = useStored<"on" | "off">("hide-staged", "off", ["on", "off"]);
   const [blink, setBlink] = useState<(Blink & { auto: boolean }) | null>(null);
   const [zoom, setZoom] = useState(1);
+  const zoomedAt = useRef(-Infinity);
   const blinkRef = useRef(blink);
   blinkRef.current = blink;
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
   const activeRef = useRef(active);
   activeRef.current = active;
-  const [focusHunk, moveFocus] = useState(0);
-  const [offHunk, setOffHunk] = useState(false);
-  const belowHunks = useRef(false);
-  const setFocusHunk = useCallback((hunk: number) => {
-    setOffHunk(false);
-    moveFocus(hunk);
-  }, []);
+  const [focusHunk, setFocusHunk] = useState(0);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [stubs, setStubs] = useState<Stub[]>([]);
   const [contents, setContents] = useState<{ key: string; data: FileContents } | null>(null);
@@ -304,7 +238,6 @@ export function App() {
     path: string;
     line: number | null;
     onOldSide: boolean;
-    note: boolean;
     undone?: boolean;
     from?: string | null;
   } | null>(null);
@@ -339,12 +272,6 @@ export function App() {
       if (land?.line != null && has(land.path)) {
         landing.current = { to: m.kind, path: land.path, line: land.line, onOldSide: land.onOldSide, undone: land.undone };
         setLanded((n) => n + 1);
-      }
-      if (land?.note && !has(land.path)) {
-        setToast({
-          text: ignoreWhitespace ? `Whitespace is hidden, so ${land.path} has nothing to show` : `${land.path} has no changes in Unstaged or Staged`,
-          undo: false,
-        });
       }
       setActive((cur) => {
         const kept = [land?.path ?? null, cur, wanted].find(has);
@@ -404,48 +331,75 @@ export function App() {
     };
   }, [repo, refreshTick]);
 
-  const notesProblem = useRef("");
-  const notesFor = mode.kind === "commit" ? mode.sha : mode.kind === "branches" ? modeKey : "working";
+  const {
+    key: reviewsKey,
+    loaded: reviewsLoaded,
+    list: reviewList,
+    answersOf,
+    change: changeAnswers,
+  } = useReviews(repo, mode, refreshTick, (e) => notify(message(e)));
+  const reviewIds = [...reviewList.broken, ...reviewList.reviews.map((s) => s.review)].map((r) => r.id);
+  const reviewOpen = page === "review" && reviewIds.length > 0;
+  const shownReview =
+    reviewList.reviews.find((s) => s.review.id === reviewId) ??
+    (reviewList.broken.some((b) => b.id === reviewId)
+      ? undefined
+      : (reviewList.reviews.find((s) => stageOf(s, answersOf(s)) === "open") ?? reviewList.reviews[0]));
+  const brokenReview = shownReview ? undefined : (reviewList.broken.find((b) => b.id === reviewId) ?? reviewList.broken[0]);
+  const openReviewId = shownReview?.review.id ?? brokenReview?.id ?? null;
+  const reviewRef = useRef<ReviewHandle>(null);
+  const [reviewChoices, setReviewChoices] = useState(0);
+  const reviewsSeenFor = useRef("");
   useEffect(() => {
-    setStopAt(null);
-    setBriefShown(false);
-    if (mode.kind === "branches") setNotesFile(null);
-  }, [notesFor]);
-  const walkKey = repo && agentNotes ? `${repo.root}:${notesFor}:${hashString(shapeOf(agentNotes))}` : null;
+    if (!reviewsLoaded || !repo) return;
+    const arriving = reviewsSeenFor.current === reviewsKey;
+    reviewsSeenFor.current = reviewsKey;
+    const fresh = reviewList.reviews.filter(({ review: r }) => firstTime("reviews-seen", [repo.root, r.id, r.end, r.updates.length].join(":")));
+    const next = fresh.find((s) => stageOf(s, answersOf(s)) !== "accepted");
+    const unread = reviewList.broken.filter((b) => firstTime("reviews-seen", [repo.root, b.id, b.error].join(":")));
+    if (!next && unread.length) notify(`A review can't be read: ${unread[0].id}. ${reviewOpen ? "It's in the list." : `${k("review")} says why.`}`);
+    if (!next || reviewOpen) return;
+    // Someone in the middle of a diff shouldn't have it taken away.
+    if (!arriving) return setPage("review");
+    setReviewId(next.review.id);
+    notify(`Review ready: ${next.review.title}. ${k("review")} opens it.`);
+  }, [reviewsKey, reviewsLoaded, reviewList]);
+  // Left on, the next review to arrive would open over whatever diff you'd moved on to.
   useEffect(() => {
-    // Notes can beat the diff here, and a file this view doesn't list would leave the pane empty.
-    const saved = diff && walkKey && stopAt === null ? savedStop(walkKey) : null;
-    if (saved === null || saved >= stops.length) return;
-    setStopAt(saved);
-    const path = rangeAt(saved)?.path;
-    if (path && !visible(mode, diff!.files).some((f) => f.path === path)) return;
-    // Landing moves the focus too, or s and x would act on a hunk the caption isn't about.
-    pendingNote.current = saved;
-    setNoteTick((t) => t + 1);
-    if (path) setActive(path);
-  }, [walkKey, !!diff]);
+    if (page === "review" && reviewsLoaded && !reviewIds.length && mode.kind === wantMode.kind) setPage("diff");
+  }, [page, reviewsLoaded, reviewIds.length, mode.kind, wantMode.kind]);
+  const [moved, setMoved] = useState<{ root: string; sha: string; count: number } | null>(null);
+  const waiting = useRef<{ root: string; ids: string[] }>({ root: "", ids: [] });
   useEffect(() => {
-    if (walkKey && stopAt !== null) saveStop(walkKey, stopAt);
-  }, [walkKey, stopAt]);
-  useEffect(() => {
-    if (!repo) return;
+    if (!repo || !reviewsLoaded || (mode.kind !== "unstaged" && mode.kind !== "staged" && mode.kind !== "all")) return;
+    const { root } = repo;
+    const had = waiting.current.root === root ? waiting.current.ids : [];
+    if (reviewIds.length || waiting.current.root !== root) waiting.current = { root, ids: reviewIds };
+    if (reviewIds.length) return setMoved(null);
     let stale = false;
-    const read =
-      mode.kind === "branches" ? window.moire.rangeNotes(repo.root, mode) : window.moire.notes(repo.root, notesFor === "working" ? undefined : notesFor);
-    read.then(
-      (next) => {
+    window.moire.reviews(root, { kind: "commit", sha: "HEAD" }).then(
+      ({ reviews }) => {
+        const commit = reviews[0]?.commit;
         if (stale) return;
-        setNotesFile((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
-        const problem = next.problem ?? "";
-        if (problem && problem !== notesProblem.current) setToast({ text: problem, undo: false });
-        notesProblem.current = problem;
+        waiting.current = { root, ids: [] };
+        setMoved(commit ? { root, sha: commit.sha, count: reviews.length } : null);
+        const went = reviews.filter((s) => had.includes(s.review.id)).length;
+        if (commit && went) notify(`${plural(went, "review")} moved to commit ${commit.short}. ${k("review")} opens ${went === 1 ? "it" : "them"}.`);
       },
-      (e) => !stale && setError(message(e)),
+      () => !stale && setMoved(null),
     );
     return () => {
       stale = true;
     };
-  }, [repo, refreshTick, notesFor]);
+  }, [repo, reviewsKey, reviewsLoaded, reviewIds.join(), refreshTick]);
+  // Held once shown, or settling its last question would swap the page for the next open review.
+  useEffect(() => {
+    if (reviewOpen) setReviewId(openReviewId);
+  }, [reviewOpen, openReviewId]);
+  // Saved on first sight, so a later fix can be shown against what was here.
+  useEffect(() => {
+    if (reviewOpen && shownReview && !shownReview.answers.looked && !shownReview.unreadAnswers) changeAnswers(shownReview, (answers) => answers);
+  }, [reviewOpen, shownReview, changeAnswers]);
 
   useEffect(() => {
     document.title = repo ? `${repo.name} - Moire` : "Moire";
@@ -479,8 +433,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.style.setProperty("--side", `${side}px`);
-    document.documentElement.style.setProperty("--notes", `${shownNotesWidth}px`);
-  }, [side, shownNotesWidth]);
+  }, [side]);
 
   useEffect(() => {
     const onResize = () => setWinWidth(innerWidth);
@@ -499,6 +452,7 @@ export function App() {
   useEffect(() => {
     void window.moire.zoom().then(setZoom);
     return window.moire.onZoom((factor) => {
+      zoomedAt.current = performance.now();
       setZoom(factor);
       const reset = keyText(keymapRef.current, "zoomReset");
       setToast({ text: `Zoom ${Math.round(factor * 100)}%${factor === 1 ? "" : `. ${reset} resets it.`}`, undo: false });
@@ -632,15 +586,13 @@ export function App() {
     setResetFor(shownView);
     setExpanded(new Set());
     const saved = spots.current.get(spotKey)?.hunk;
-    moveFocus(saved && file ? followHunk(saved, file.hunks) : 0);
-    setOffHunk(false);
+    setFocusHunk(saved && file ? followHunk(saved, file.hunks) : 0);
     setBlink(null);
     setStubs([]);
   }
 
   const focused = useRef<{ view: string; path: string; hunk: Hunk; index: number } | null>(null);
   const actedOn = useRef<{ view: string; hunk: Hunk; next: number; left: number } | null>(null);
-  const stopStagedFrom = useRef<number | null>(null);
   // Layout effect: a queued press mustn't see the new hunks with the old cursor.
   useLayoutEffect(() => {
     const prev = focused.current;
@@ -662,7 +614,7 @@ export function App() {
     const next = acted ? Math.min(acted.next, file.hunks.length - 1) : moved ? Math.min(focusHunk, file.hunks.length - 1) : followHunk(prev.hunk, file.hunks);
     if (acted) requestAnimationFrame(() => viewRef.current?.showHunk?.(next));
     if (next === focusHunk) return;
-    moveFocus(next);
+    setFocusHunk(next);
     setBlink((b) => b && { ...b, hunk: next });
   }, [file]);
   useEffect(() => {
@@ -698,19 +650,6 @@ export function App() {
     [file, fileContents, shownLayout, scope, expanded, blinkHunk, stubs],
   );
   const hunkRows = useMemo(() => rows.flatMap((r, i) => (r.t === "hunk" ? [i] : [])), [rows]);
-  const bLines = useMemo(() => splitLines(fileContents?.b ?? null), [fileContents]);
-  const fileMarks = useMemo(() => {
-    if (!agentNotes || !file) return null;
-    const marks: Mark[] = [];
-    stops.forEach(({ chapter, range }, stop) => {
-      const r = agentNotes.chapters[chapter].ranges[range];
-      if (r.path !== file.path) return;
-      const at = placeRange(r, bLines);
-      if (at !== "all" && at !== "lost") marks.push({ ...at, chapter, stop, lead: leadOf(stops, stop), title: agentNotes.chapters[chapter].title });
-    });
-    return marks.length ? marks : null;
-  }, [agentNotes, stops, file, bLines]);
-
   const pendingReveal = useRef<Hit | null>(null);
   const [, setRevealing] = useState(0);
   const reveal = file && pendingReveal.current?.path === file.path ? pendingReveal.current : null;
@@ -721,7 +660,7 @@ export function App() {
   }
 
   useEffect(() => {
-    moveFocus((f) => Math.min(f, Math.max(0, hunkRows.length - 1)));
+    setFocusHunk((f) => Math.min(f, Math.max(0, hunkRows.length - 1)));
     setBlink((b) => (b && b.hunk < hunkRows.length ? b : null));
     const land = landing.current;
     if (land && file && fileKey === wantKey && hunkRows.length && land.path === file.path && land.to === mode.kind) {
@@ -791,34 +730,6 @@ export function App() {
     }
     return () => abort.abort();
   }, [wantKey, wantReady, listed]);
-
-  const pendingNote = useRef<number | null>(null);
-  const [noteTick, setNoteTick] = useState(0);
-  useEffect(() => {
-    const at = pendingNote.current;
-    const stop = at === null ? null : stops[at];
-    const range = stop && agentNotes?.chapters[stop.chapter].ranges[stop.range];
-    if (!stop || !range || !file || file.path !== range.path || (range.code && !fileContents && !file.binary && !file.tooLarge)) return;
-    const placed = placeRange(range, bLines);
-    const index = placed !== "all" && placed !== "lost" ? rowOfLine(rows, placed.start) : (hunkRows[0] ?? 0);
-    if (placed !== "all" && placed !== "lost" && index < 0) {
-      const keys = lineKeys(rows, file.hunks, placed.start);
-      pendingNote.current = keys.length && !keys.every((k) => expanded.has(k)) ? at : null;
-      if (pendingNote.current !== null) setExpanded((cur) => new Set([...cur, ...keys]));
-      return;
-    }
-    pendingNote.current = null;
-    if (placed === "lost") notify(`Chapter ${stop.chapter + 1}'s lines in ${range.path.split("/").pop()} changed since it was written`);
-    const row = rows[index];
-    if (row && "hunk" in row && row.hunk >= 0) setFocusHunk(row.hunk);
-    else if (placed !== "all" && placed !== "lost" && file.hunks.length) {
-      const { hunk, inside, below } = hunkAt(file.hunks, placed);
-      moveFocus(hunk);
-      setOffHunk(!inside);
-      belowHunks.current = below;
-    }
-    requestAnimationFrame(() => viewRef.current?.scrollToRow(preview ? index : rowToShow(rows, index), "start"));
-  }, [rows, file, fileContents, noteTick]);
 
   const allHidden = files.length > 0 && files.every((f) => hidden(mode, f));
   const hideStagedFiles = (hide: boolean) => {
@@ -896,9 +807,6 @@ export function App() {
   const actions = !ignoreWhitespace && (mode.kind === "unstaged" || mode.kind === "staged") ? mode.kind : null;
   const stageOff = ignoreWhitespace ? `Turn off Ignore whitespace (${k("ignoreWhitespace")}) to stage or discard, so nothing changes that you can't see` : null;
   const notify = useCallback((text: string, undo = false) => setToast({ text, undo }), []);
-  const addToToast = useCallback((text: string) => {
-    setToast((cur) => (cur ? { ...cur, text: `${cur.text.replace(/\.?$/, ".")} ${text}` } : { text, undo: false }));
-  }, []);
   const writable = !folder && diff?.b.kind === "worktree";
   const filesIn = useFilesIn({ repo, writable, tree, view: filesView, onView: showFiles, open: active, notify, startActing, settle });
   const dropDir = filesIn.clash?.plan.dir ?? filesIn.drag?.target ?? null;
@@ -926,7 +834,6 @@ export function App() {
     if (hunk) remember(undoSpots.current, undoId, { to: mode.kind, path: file.path, line: hunk.newStart });
     try {
       notify(await window.moire.act(repo.root, { mode: actions, action, file, lines, undoId }), true);
-      if (action === "stage" && notesOpen && currentStop !== null && stagedStops.get(currentStop) !== "full") stopStagedFrom.current = currentStop;
       const added = (action === "stage" ? whole : []).map((h): Stub => {
         const { newStart, oldStart, oldLines } = file.hunks[h];
         return { treeLine: newStart, indexLine: oldLines ? oldStart : oldStart + 1, count: hunkRefs(file, h).length, undoId, undoable: true };
@@ -947,10 +854,6 @@ export function App() {
       queued.current = [];
       return;
     }
-    // A step lands a moment after its press, and until then the focus is the last step's.
-    if (target === null && pendingNote.current !== null && rangeAt(pendingNote.current)?.path === active) return;
-    if (offHunk && target === null && !selection.size)
-      return notify(`This step is on unchanged lines, so there's nothing here to ${action}. ${k("nextHunk")} goes to the nearest hunk.`);
     if (acting.current) {
       const keepsMeaningWhenQueued = target === null && action !== "discard" && !selection.size;
       if (keepsMeaningWhenQueued) queued.current.push({ action, root: repo.root, mode: actions, path: file.path });
@@ -1080,7 +983,7 @@ export function App() {
           notify(`Undid: ${result.label}`);
           setStubs((cur) => cur.filter((stub) => stub.undoId !== result.id));
           const spot = undoSpots.current.get(result.id);
-          if (spot?.to === mode.kind) arrive.current = { ...spot, onOldSide: false, note: false, undone: true, from };
+          if (spot?.to === mode.kind) arrive.current = { ...spot, onOldSide: false, undone: true, from };
         } else {
           const save = () => {
             startActing();
@@ -1112,261 +1015,14 @@ export function App() {
   );
   const undo = useCallback(() => void undoEntry(), [undoEntry]);
 
-  const notesHelp = () =>
-    notify(
-      notesFor === "working"
-        ? `No agent notes yet. An agent writes them to ${notesFile?.path ?? ".git/moire/notes.json"}`
-        : `No agent notes for this ${mode.kind === "commit" ? "commit" : "comparison"}`,
-    );
-  const toggleNotes = () => {
-    if (!agentNotes) return notesHelp();
-    if (!notesFit) return notify("No room for notes at this width. Widen the window or narrow the sidebar.");
-    setBriefShown(false);
-    if (!walkRoom) setNotesAnyway(!notesOpen);
-    setNotesPref(notesOpen ? "off" : "on");
-  };
-  const rangeAt = (index: number) => {
-    const stop = stops[index];
-    return stop && agentNotes?.chapters[stop.chapter].ranges[stop.range];
-  };
-  const isStanding = (index: number) => {
-    const stop = stops[index];
-    return !!stop && !!notesFile?.standing?.[stop.chapter]?.includes(stop.range);
-  };
-  const shownPaths = useMemo(() => new Set(files.map((f) => f.path)), [files]);
-  const otherTab = mode.kind === "unstaged" ? "staged" : mode.kind === "staged" ? "unstaged" : null;
-  const goToStop = (index: number) => {
-    const range = rangeAt(index);
-    if (!range) return;
-    setStopAt(index);
-    setBriefShown(false);
-    setCaptionOff(false);
-    // Left behind, it would take the walk's s and x to lines off screen.
-    clear();
-    if (currentStop === null) setNotesPref("on");
-    const away = filesView !== "all" && !shownPaths.has(range.path);
-    if (away && isStanding(index)) {
-      pendingNote.current = index;
-      setNoteTick((t) => t + 1);
-      notify(`${range.path} didn't change, so this is the file as it stands`);
-      return openLink(range.path);
-    }
-    if (away && !otherTab) return notify(`${range.path} has no changes in this view`);
-    pendingNote.current = index;
-    setNoteTick((t) => t + 1);
-    if (away) setMode({ kind: otherTab! }, { path: range.path, newSideLine: null, note: true });
-    else if (range.path !== active) setActive(range.path);
-  };
-  const pendingLine = useRef<{ path: string; line: number } | null>(null);
-  const openUncovered = (path: string) => {
-    setBriefShown(false);
-    setCaptionOff(true);
-    setActive(path);
-    const target = files.find((f) => f.path === path);
-    const line = target && agentNotes ? firstUncovered(target, agentNotes, notesFile?.placed) : null;
-    pendingLine.current = line === null ? null : { path, line };
-    setNoteTick((t) => t + 1);
-  };
-  useEffect(() => {
-    const at = pendingLine.current;
-    if (!at || file?.path !== at.path) return;
-    const index = rowOfLine(rows, at.line);
-    if (index < 0) {
-      const keys = lineKeys(rows, file.hunks, at.line);
-      if (keys.length && !keys.every((key) => expanded.has(key))) return setExpanded((cur) => new Set([...cur, ...keys]));
-      pendingLine.current = null;
-      return;
-    }
-    pendingLine.current = null;
-    const row = rows[index];
-    if ("hunk" in row && row.hunk >= 0) setFocusHunk(row.hunk);
-    requestAnimationFrame(() => viewRef.current?.scrollToRow(preview ? index : rowToShow(rows, index), "start"));
-  }, [rows, file, noteTick]);
-  const walkEnd = useRef<number | null>(null);
-  const handOff = useRef("");
-  const skimsOpened = useRef(new Set<number>());
-  useEffect(() => {
-    skimsOpened.current.clear();
-  }, [walkKey]);
-  const dropHandOff = () => {
-    const text = handOff.current;
-    handOff.current = "";
-    if (!text) return;
-    setToast((cur) => {
-      if (!cur?.text.endsWith(text)) return cur;
-      const rest = cur.text.slice(0, -text.length).trim();
-      return rest ? { ...cur, text: rest } : null;
-    });
-  };
-  const moveStep = (delta: 1 | -1, say = notify, leavingChapter = false, byPlace = false) => {
-    if (!agentNotes) return notesHelp();
-    if (briefEnded && delta < 0 && currentStop !== null) return goToStop(currentStop);
-    const openChapter = currentStop === null ? null : stops[currentStop].chapter;
-    const notHere = (i: number) => filesView !== "all" && !shownPaths.has(rangeAt(i)!.path) && !isStanding(i);
-    // Past the last read chapter, a skim chapter leads to the next one left, not back through what's been read.
-    const finishing = delta > 0 && openChapter !== null && skimsOpened.current.has(openChapter);
-    const passed = (s: Stop) => (s.chapter === openChapter ? leavingChapter : finishing || skims[s.chapter] !== null);
-    const next = (byPlace ? nextStop : nextStep)(stops, currentStop, delta, (s, i) => notHere(i) || passed(s));
-    // A change that's all skim chapters still has something to walk, and all of it can sit in the other tab.
-    const fallback = currentStop === null ? (nextStop(stops, null, delta, (_, i) => notHere(i)) ?? nextStop(stops, null, delta, () => false)) : null;
-    if ((next ?? fallback) !== null) {
-      dropHandOff();
-      return goToStop((next ?? fallback)!);
-    }
-    if (delta < 0) return say("That was the first step");
-    const waiting = (skim: Skim | null, c: number) => skim !== null && !doneChapters.has(c) && c !== openChapter && !skimsOpened.current.has(c);
-    const left = skims.flatMap((skim, c) => (waiting(skim, c) ? [c] : []));
-    if (left.length && (finishing || walkEnd.current === currentStop)) {
-      dropHandOff();
-      skimsOpened.current.add(left[0]);
-      return goToStop(firstStopLeft(agentNotes, stops, left[0], stagedStops, shownPaths));
-    }
-    walkEnd.current = currentStop;
-    if (left.length) {
-      handOff.current = `That was the last chapter to read. ${left.length} left to skim: ${k("nextNote")} opens the first.`;
-      return say(handOff.current);
-    }
-    setBriefEnded(true);
-    setBriefShown(true);
-  };
-  const openPath = file?.path;
-  const { targets: chapterTargets, lost: lostChapters } = useMemo(() => {
-    const chapters = agentNotes?.chapters ?? [];
-    const out = chapters.map((): ChapterTarget[] => []);
-    const bordering = new Set<number>();
-    const lost = new Set<number>();
-    const byPath = new Map<string, { r: NoteRange; c: number; i: number }[]>();
-    chapters.forEach((ch, c) => ch.ranges.forEach((r, i) => byPath.set(r.path, [...(byPath.get(r.path) ?? []), { r, c, i }])));
-    const found = (p: Placement): p is Placed | "all" => p !== "lost";
-    for (const f of files) {
-      const ranges = byPath.get(f.path);
-      if (!ranges) continue;
-      const inFile = chapters.map((): Placement[] => []);
-      for (const { r, c, i } of ranges) inFile[c].push(placeAgainstShownOrWorktree(r, f.path === openPath ? bLines : null, notesFile?.placed?.[c]?.[i]));
-      const all = inFile.flat().filter(found);
-      inFile.forEach((mine, c) => {
-        if (!mine.length) return;
-        if (f.hunks.length && mine.includes("lost")) lost.add(c);
-        if (mine.includes("all")) return void out[c].push({ file: f, lines: null });
-        const lines = chapterRefs(f, mine.filter(found), all);
-        if (lines.length) out[c].push({ file: f, lines });
-        else if (!f.hunks.length) out[c].push({ file: f, lines: null });
-        else if (mine.filter(found).some((at) => bordersDeletion(f, at, all))) bordering.add(c);
-      });
-    }
-    bordering.forEach((c) => !out[c].length && lost.add(c));
-    return { targets: out, lost };
-  }, [agentNotes, notesFile, files, openPath, bLines]);
-  const whitespaceFiles = useMemo(() => {
-    const out = new Map<string, FileDiff>();
-    chapterTargets.forEach((targets, c) => {
-      if (!lostChapters.has(c) && whitespaceOnly(targets)) targets.forEach((t) => out.set(fileKeyOf(modeKey, t.file), t.file));
-    });
-    return out;
-  }, [chapterTargets, lostChapters, modeKey]);
-  const [plainFiles, setPlainFiles] = useState<ReadonlySet<string>>(new Set());
-  useEffect(() => {
-    const wanted = [...whitespaceFiles];
-    if (!repo || !wanted.length) return;
-    let stale = false;
-    window.moire
-      .manyContents(
-        repo.root,
-        mode,
-        wanted.map(([, f]) => f),
-      )
-      .then(
-        (all) => {
-          if (!stale) setPlainFiles(new Set(wanted.filter((_, i) => !holdsMultilineText(all[i])).map(([key]) => key)));
-        },
-        () => {},
-      );
-    return () => {
-      stale = true;
-    };
-  }, [[...whitespaceFiles.keys()].join("\n")]);
-  const skims = useMemo(
-    () =>
-      (agentNotes?.chapters ?? []).map((c, i) => skimOf(c, lostChapters.has(i) ? [] : (chapterTargets[i] ?? []), (f) => plainFiles.has(fileKeyOf(modeKey, f)))),
-    [agentNotes, chapterTargets, lostChapters, plainFiles, modeKey],
-  );
-  const chapterSizes = useMemo(() => chapterTargets.map(chapterSize), [chapterTargets]);
   const invisibles = useMemo(() => (file ? hiddenLines(file) : []), [file]);
   const invisibleKey = `${repo?.root}:${file?.path}:${invisibles.map((l) => l.text).join("\n")}`;
-  const againstWorktree = mode.kind === "unstaged" || mode.kind === "all";
-  const doneChapters = useMemo(
-    () =>
-      new Set(
-        againstWorktree && !ignoreWhitespace
-          ? chapterTargets.flatMap((targets, c) => (targets.length || lostChapters.has(c) || notesFile?.standing?.[c]?.length ? [] : [c]))
-          : [],
-      ),
-    [againstWorktree, ignoreWhitespace, chapterTargets, lostChapters, notesFile],
-  );
-  const missingCountsAsFullyStaged = mode.kind === "unstaged" && !ignoreWhitespace;
-  const stagedStops = useMemo(() => {
-    const out = new Map<number, "full" | "partial">();
-    if (!agentNotes || (mode.kind !== "unstaged" && mode.kind !== "all")) return out;
-    stops.forEach(({ chapter: c, range: i }, stop) => {
-      const r = agentNotes.chapters[c].ranges[i];
-      const f = files.find((f) => f.path === r.path);
-      if (!f) return missingCountsAsFullyStaged && !isStanding(stop) && out.set(stop, "full");
-      const at = placeAgainstShownOrWorktree(r, f.path === openPath ? bLines : null, notesFile?.placed?.[c]?.[i]);
-      const staged = at === "lost" ? null : rangeStaged(f, at, mode.kind);
-      if (staged) out.set(stop, staged);
-    });
-    return out;
-  }, [mode.kind, missingCountsAsFullyStaged, stops, agentNotes, notesFile, files, openPath, bLines]);
-  const stagedChapters = useMemo(() => {
-    const out = new Map<number, "full" | "partial">();
-    if (missingCountsAsFullyStaged) doneChapters.forEach((c) => out.set(c, "full"));
-    if (mode.kind === "unstaged") stagedStops.forEach((_, s) => out.has(stops[s].chapter) || out.set(stops[s].chapter, "partial"));
-    if (mode.kind !== "all") return out;
-    chapterTargets.forEach((targets, c) => {
-      const lines = targets.flatMap(({ file: f, lines }) =>
-        (lines ?? f.hunks.flatMap((h, hunk) => h.lines.map((_, line) => ({ hunk, line })))).map((r) => f.hunks[r.hunk].lines[r.line]),
-      );
-      const changed = lines.filter((l) => l.kind !== "ctx");
-      const staged = changed.filter((l) => l.staged).length;
-      if (staged) out.set(c, staged === changed.length ? "full" : "partial");
-    });
-    return out;
-  }, [mode.kind, missingCountsAsFullyStaged, doneChapters, stagedStops, stops, chapterTargets]);
-  const notCovered = useMemo(() => (agentNotes ? uncovered(files, agentNotes, notesFile?.placed) : []), [agentNotes, notesFile, files]);
-  const caption =
-    !captionOff && agentNotes && currentStop !== null && rangeAt(currentStop)?.path === (want ?? file)?.path ? captionOf(agentNotes, stops, currentStop) : null;
-  const stepStaged = !!caption && [...Array(caption.sameFile).keys()].every((i) => stagedStops.get(leadOf(stops, currentStop!) + i) === "full");
   const hiddenHunks =
     readingMarkdown && file!.hunks.length > 1 && !selection.size
       ? `Read doesn't mark hunks, so ${k("previewView")} switches to a view that does, or stage the whole file`
       : null;
-  useEffect(() => {
-    if (!briefOpen) setBriefEnded(false);
-  }, [briefOpen]);
-  const briefComing = useRef(false);
-  const briefKey =
-    repo && agentNotes && (agentNotes.asked || agentNotes.decisions)
-      ? [repo.root, agentNotes.asked, agentNotes.summary, ...(agentNotes.decisions ?? [])].join("\n")
-      : null;
-  useEffect(() => {
-    const walking = currentStop !== null || (walkKey !== null && savedStop(walkKey) !== null);
-    if (briefKey && firstTime("briefs-seen", briefKey) && !walking && !selection.size) {
-      briefComing.current = !briefShown;
-      setBriefShown(true);
-    }
-  }, [briefKey]);
-  // Everything staged leaves Unstaged empty, and the brief has nothing to size or walk there.
-  const leftStaged = useRef(false);
-  useEffect(() => {
-    if (!briefOpen) leftStaged.current = false;
-    const lines = diff?.progress?.lines;
-    if (!briefOpen || leftStaged.current || currentStop !== null || mode.kind !== "unstaged" || files.length || !lines?.total || lines.staged < lines.total)
-      return;
-    leftStaged.current = true;
-    setMode({ kind: "staged" });
-  }, [briefOpen, diff, currentStop, mode.kind, files.length]);
   const openFile = useCallback((path: string) => {
-    setBriefShown(false);
+    setPage("diff");
     setActive(path);
   }, []);
   const openLink = useCallback(
@@ -1384,51 +1040,29 @@ export function App() {
     },
     [listed, openFile, repo, mode, showFiles],
   );
-  const stageChapter = async (chapter: number) => {
-    if (!repo || actions !== "unstaged" || acting.current) return;
-    const targets = chapterTargets[chapter] ?? [];
-    const moved = lostChapters.has(chapter);
-    if (!targets.length)
-      return notify(moved ? "This chapter's lines have changed since it was written, so stage them by hand" : "Nothing left to stage in this chapter");
-    startActing();
-    try {
-      const n = targets.length;
-      const label = `Staged chapter ${chapter + 1} in ${n} ${n === 1 ? "file" : "files"}`;
-      const reqs = targets.map((t) => ({ mode: "unstaged" as const, action: "stage" as const, file: t.file, lines: t.lines }));
-      await window.moire.actGroup(repo.root, reqs, label);
-      setStubs(outdated);
-      const rest = moved ? ". Some of its lines have changed since it was written, so they weren't staged" : "";
-      notify(`${label}${rest}`, true);
-      advanceFrom.current = currentStop !== null && stops[currentStop].chapter === chapter ? chapter : null;
-    } catch (e) {
-      notify(message(e));
-    }
-    clear();
-    settle();
-  };
-  const advanceFrom = useRef<number | null>(null);
-  useEffect(() => {
-    const from = advanceFrom.current;
-    if (from === null || busy) return;
-    advanceFrom.current = null;
-    const next = stops.findIndex((s, i) => s.chapter > from && !doneChapters.has(s.chapter) && !skims[s.chapter] && shownPaths.has(rangeAt(i)!.path));
-    if (next >= 0) goToStop(next);
-    else moveStep(1, addToToast, true);
-  }, [busy]);
-
-  useEffect(() => {
-    const from = stopStagedFrom.current;
-    if (from === null || busy || queued.current.length) return;
-    stopStagedFrom.current = null;
-    if (stagedStops.get(from) !== "full") return;
-    const here = stops[from].chapter;
-    const next = stops.findIndex(
-      (s, i) => i > from && (s.chapter === here || !skims[s.chapter]) && stagedStops.get(i) !== "full" && shownPaths.has(rangeAt(i)!.path),
-    );
-    if (next >= 0) goToStop(next);
-    else moveStep(1, addToToast, true);
-  }, [busy]);
-
+  // A review covers all uncommitted work, so a file it names may only show on the other side of staging, or behind the filter.
+  const openReviewed = useCallback(
+    (path: string) => {
+      const file = files.find((f) => f.path === path);
+      if (file && !hidden(mode, file)) {
+        if (!listed.includes(file)) setFilters((cur) => ({ ...cur, changed: "" }));
+        return openFile(path);
+      }
+      const other = mode.kind === "staged" ? "unstaged" : mode.kind === "unstaged" || file ? "staged" : null;
+      if (!repo || !other) return openLink(path);
+      window.moire.diff(repo.root, { kind: other }).then(
+        (result) => {
+          if (!result.files.some((f) => f.path === path)) return openLink(path);
+          setPage("diff");
+          setFilters((cur) => ({ ...cur, changed: "" }));
+          setMode({ kind: other }, { path, newSideLine: null });
+          if (filesView === "all") setActive(path);
+        },
+        () => openLink(path),
+      );
+    },
+    [files, hidden, mode, listed, openFile, repo, openLink, filesView],
+  );
   const selectFile = useCallback(
     (delta: number, focus: "first" | "last" | null = null) => {
       const index = listed.findIndex((f) => f.path === active);
@@ -1459,9 +1093,7 @@ export function App() {
 
   const moveHunk = useCallback(
     (delta: number) => {
-      // A step between hunks has the next one down in focus, so only going up has to leave it.
-      const leaves = !offHunk || (belowHunks.current ? delta > 0 : delta < 0);
-      const next = leaves ? focusHunk + delta : focusHunk;
+      const next = focusHunk + delta;
       if (next >= 0 && next < hunkRows.length) {
         setFocusHunk(next);
         viewRef.current?.scrollToRow(hunkRows[next]);
@@ -1469,7 +1101,7 @@ export function App() {
         selectFile(delta, delta > 0 ? "first" : "last");
       }
     },
-    [focusHunk, offHunk, hunkRows, selectFile],
+    [focusHunk, hunkRows, selectFile],
   );
 
   const switchRepo = useCallback(
@@ -1481,9 +1113,8 @@ export function App() {
       setFilters({ changed: "", all: "" });
       setActive(null);
       setCommitted(null);
-      setNotesFile(null);
-      setStopAt(null);
-      setBriefShown(false);
+      setPage("diff");
+      setReviewId(null);
       setStayInAll(false);
       setRepo(info);
     },
@@ -1530,19 +1161,24 @@ export function App() {
 
   const layoutShown = useRef(false);
   useEffect(() => {
-    // Notes arrive a render before the brief replaces the diff, and that render isn't a layout anyone sees.
-    if (autoUnified && layoutShown.current && !briefComing.current && !preview)
+    // Zooming narrows the window too, and this would cover the zoom level.
+    const zoomed = performance.now() - zoomedAt.current < ZOOM_SETTLES_MS;
+    if (autoUnified && layoutShown.current && !reviewOpen && !preview && !zoomed)
       notify(`Unified layout while the window is narrow. Press ${k("layout")} for split anyway.`);
     layoutShown.current = true;
   }, [autoUnified]);
-  useEffect(() => {
-    briefComing.current = false;
-  }, [briefOpen]);
-
   const openAt = async (root: string, path: string, line: number) => {
     const editor = await window.moire.openInEditor(root, path, line);
     if (editor) notify(`Opened in ${editor}`);
     else setEditorPicker({ path, line });
+  };
+  const editReviewed = (at: CodeRef, rev: string) => {
+    if (!repo) return;
+    const { root } = repo;
+    window.moire
+      .lineNow(root, rev, at.path, at.lines[0])
+      .then((line) => openAt(root, at.path, line))
+      .catch((e) => notify(message(e)));
   };
   const openEditor = () => {
     if (!repo || !file) return;
@@ -1637,7 +1273,7 @@ export function App() {
   const modeKind = useRef(mode.kind);
   modeKind.current = mode.kind;
   const setMode = useCallback(
-    (m: CompareMode, land?: { path: string; newSideLine: number | null; note?: boolean }) => {
+    (m: CompareMode, land?: { path: string; newSideLine: number | null }) => {
       if (m.kind === "unstaged" || m.kind === "staged" || m.kind === "all") {
         const path = land?.path ?? activeRef.current;
         const from = SIDES[modeKind.current];
@@ -1646,7 +1282,7 @@ export function App() {
         const hunk = shared && focused.current?.path === path ? focused.current.hunk : null;
         const at = hunk ? (from.indexOf(shared!) ? hunk.newStart : hunk.oldStart) : null;
         const onOldSide = !land && !!shared && to.indexOf(shared) === 0;
-        arrive.current = path && m.kind !== modeKind.current ? { to: m.kind, path, line: land ? land.newSideLine : at, onOldSide, note: !!land?.note } : null;
+        arrive.current = path && m.kind !== modeKind.current ? { to: m.kind, path, line: land ? land.newSideLine : at, onOldSide } : null;
         setSpecial(null);
         setSimpleMode(m.kind);
       } else {
@@ -1693,6 +1329,13 @@ export function App() {
     notify(on ? "Hiding whitespace changes. Staging is off until you show them." : "Showing whitespace changes");
   };
 
+  const movedHere = moved?.root === repo?.root && !special ? moved : null;
+  const showMoved = () => {
+    if (!movedHere) return;
+    setMode({ kind: "commit", sha: movedHere.sha });
+    setPage("review");
+  };
+
   const run: Record<CommandId, () => void> = {
     nextHunk: () => moveHunk(1),
     prevHunk: () => moveHunk(-1),
@@ -1706,12 +1349,15 @@ export function App() {
     prevHit: () => search.step(-1),
     filterFiles: () => filterInput.current?.focus(),
     allFiles: () => showFiles(filesView === "all" ? "changed" : "all"),
-    nextNote: () => moveStep(1),
-    prevNote: () => moveStep(-1),
-    nextPlace: () => moveStep(1, notify, false, true),
-    prevPlace: () => moveStep(-1, notify, false, true),
-    notes: toggleNotes,
-    brief: () => (agentNotes ? setBriefShown(!briefOpen) : notesHelp()),
+    nextStep: () => notify("Steps are part of a review"),
+    prevStep: () => notify("Steps are part of a review"),
+    review: () =>
+      reviewIds.length
+        ? setPage(reviewOpen ? "diff" : "review")
+        : movedHere
+          ? showMoved()
+          : notify("No review here yet. The moire-review skill has your agent write one."),
+    finish: () => (reviewIds.length ? setPage("review") : notify("There's no review here to finish")),
     recentRepos: () => setRepoPicker(true),
     openRepo: pickRepo,
     stage: () =>
@@ -1727,11 +1373,6 @@ export function App() {
           ? onAct("discard", null)
           : notify(stageOff ?? `Discard works in the Unstaged view (${k("unstaged")})`),
     stageAll: toggleStageAll,
-    stageChapter: () => {
-      if (currentStop === null || !caption) return notify(`Open a chapter first: ${k("nextNote")} walks them`);
-      if (actions !== "unstaged") return notify(stageOff ?? `Stage chapters from the Unstaged view (${k("unstaged")})`);
-      void stageChapter(stops[currentStop].chapter);
-    },
     discardFile: () => (stageOff ? notify(stageOff) : discardFile()),
     undo,
     extendDown: () => extendSelection(1),
@@ -1743,7 +1384,7 @@ export function App() {
     openEditor: () => editorRef.current(),
     chooseEditor: () => setEditorPicker({ line: 1 }),
     refresh,
-    cancel: () => (blink ? setBlink(null) : selection.size ? clear() : search.open ? closeSearch() : setCaptionOff(true)),
+    cancel: () => (blink ? setBlink(null) : selection.size ? clear() : closeSearch()),
     copyMarkdown: () => copyRef.current("markdown"),
     copyCode: () => copyRef.current("code"),
     selectAll: () => {
@@ -1789,9 +1430,27 @@ export function App() {
   };
   if (folder) for (const id of GIT_ONLY) run[id] = () => notify(`${repo!.name} isn't a git repository`);
   const dialog = palette ? closePalette : editorPicker ? closeEditorPicker : repoPicker ? closeRepoPicker : themeMenu ? closeThemeMenu : null;
-  const perform = (id: CommandId) => (briefOpen && !BRIEF_KEEPS.includes(id) ? setBriefShown(false) : run[id]());
-  const latest = useRef({ perform, repo, picker, help, dialog });
-  latest.current = { perform, repo, picker, help, dialog };
+  const reviewKeys: Partial<Record<CommandId, () => void>> = {
+    nextFile: () => moveReview(1),
+    prevFile: () => moveReview(-1),
+  };
+  const moveReview = (by: 1 | -1) => {
+    const next = reviewIds[reviewIds.indexOf(openReviewId!) + by];
+    if (next) setReviewId(next);
+  };
+  const perform = (id: CommandId, byKey = false) => {
+    if (reviewOpen && (id === "unstaged" || id === "staged" || id === "all")) setPage("diff");
+    if (!reviewOpen || REVIEW_KEEPS.includes(id)) return run[id]();
+    if (reviewKeys[id]) return reviewKeys[id]();
+    if (reviewRef.current?.run(id)) return;
+    const looksForSomething = id === "search" || id === "filterFiles";
+    if (byKey && !looksForSomething) return;
+    setPage("diff");
+    if (looksForSomething) requestAnimationFrame(run[id]);
+  };
+  const digit = reviewOpen ? (n: number) => reviewRef.current?.digit(n) : null;
+  const latest = useRef({ perform, digit, repo, picker, help, dialog });
+  latest.current = { perform, digit, repo, picker, help, dialog };
   const runCommand = useCallback((id: CommandId) => {
     const { perform, repo } = latest.current;
     if (!repo && !command(id).noRepo) return;
@@ -1802,15 +1461,22 @@ export function App() {
   const pending = useRef<{ stroke: string; at: number } | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      const { perform, repo, picker, help, dialog } = latest.current;
+      // Clicking a button in one drops focus to the page, and keys meant for it would act on what's behind.
+      if (document.querySelector("dialog:modal")) return;
+      const { perform, digit, repo, picker, help, dialog } = latest.current;
       const stroke = strokeOf(event, MAC);
       if (!stroke) return;
       const prev = pending.current && event.timeStamp - pending.current.at < SEQUENCE_MS ? pending.current.stroke : null;
       pending.current = null;
-      const inField = event.target instanceof HTMLElement && !!event.target.closest("input:not([type=checkbox]), select, textarea, .file-menu");
+      const inField = event.target instanceof HTMLElement && !!event.target.closest("input:not([type=checkbox], [type=range]), select, textarea, .file-menu");
       const id = lookup(keymapRef.current, prev, stroke);
       if (dialog && id !== "palette") {
         if (stroke === "Escape") dialog();
+        return;
+      }
+      if (digit && /^\d$/.test(stroke) && !inField && !picker && !help) {
+        event.preventDefault();
+        if (!event.repeat) digit(Number(stroke));
         return;
       }
       if (id === "prefix") {
@@ -1829,7 +1495,7 @@ export function App() {
       if (id === "copyCode" && window.getSelection()?.toString()) return;
       event.preventDefault();
       if (picker && switching) setPicker(null);
-      if (!(event.repeat && cmd.noRepeat)) perform(id);
+      if (!(event.repeat && cmd.noRepeat)) perform(id, true);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -1945,15 +1611,12 @@ export function App() {
       picker={picker}
       lastPicked={lastPicked}
       onPicker={setPicker}
-      onMode={setMode}
-      onLayout={(next) => {
-        setBriefShown(false);
-        chooseLayout(next);
+      onMode={(m) => {
+        if (reviewOpen && m.kind !== "commit" && m.kind !== "branches") setPage("diff");
+        setMode(m);
       }}
-      onScope={(next) => {
-        setBriefShown(false);
-        setScope(next);
-      }}
+      onLayout={chooseLayout}
+      onScope={setScope}
       onTheme={chooseTheme}
       onCvd={(on) => setAppearance((a) => ({ ...a, cvd: on }))}
       onFollowSystem={(on) => setAppearance((a) => followSystem(a, on, systemTone))}
@@ -1963,9 +1626,12 @@ export function App() {
       onCodeSize={setCodeSize}
       ignoreWhitespace={ignoreWhitespace}
       onIgnoreWhitespace={chooseWhitespace}
-      onSearch={openSearch}
-      notes={agentNotes ? { open: notesOpen } : null}
-      onNotes={toggleNotes}
+      onSearch={() => {
+        setPage("diff");
+        openSearch();
+      }}
+      review={reviewIds.length ? { open: reviewOpen } : null}
+      onReview={(open) => setPage(open ? "review" : "diff")}
     />
   );
   const commandPalette = palette && (
@@ -1991,9 +1657,52 @@ export function App() {
   }
 
   return (
-    <div className={`app${notesOpen ? " has-notes" : ""}${briefOpen ? " has-brief" : ""}`} aria-busy={busy}>
+    <div className={`app${reviewOpen ? " has-review" : ""}`} aria-busy={busy}>
       {toolbar}
-      {diff ? (
+      {reviewOpen && diff ? (
+        <>
+          <ReviewList
+            repo={diff.repo}
+            list={reviewList}
+            heading={
+              mode.kind === "commit" ? "Reviews of this commit" : mode.kind === "branches" ? "By commit, newest first" : "Not committed yet, newest first"
+            }
+            current={openReviewId}
+            theme={shownTheme}
+            answersOf={answersOf}
+            width={side}
+            onWidth={setSideWidth}
+            onPick={setReviewId}
+            onSwitchRepo={() => setRepoPicker(true)}
+          />
+          {shownReview && (
+            <ReviewPage
+              key={`${repo.root}:${shownReview.review.id}`}
+              ref={reviewRef}
+              root={repo.root}
+              theme={shownTheme}
+              shown={shownReview}
+              answers={answersOf(shownReview)}
+              change={changeAnswers}
+              onOpenFile={openReviewed}
+              onEdit={editReviewed}
+              onNotify={notify}
+              onChoices={setReviewChoices}
+            />
+          )}
+          {brokenReview && (
+            <main className="rv-page">
+              <div className="rv-wrap rv-brief">
+                <h1>This review can't be read</h1>
+                <p className="rv-problem">
+                  {brokenReview.id}.json: {brokenReview.error}
+                </p>
+                <p className="rv-asked">Ask the agent to fix it. This page updates when it does.</p>
+              </div>
+            </main>
+          )}
+        </>
+      ) : diff ? (
         <>
           {search.open && (
             <SearchBar
@@ -2068,40 +1777,22 @@ export function App() {
               />
             )}
           </Sidebar>
-          {briefOpen && agentNotes && (
-            <Brief
-              notes={agentNotes}
-              stops={stops}
-              sizes={chapterSizes}
-              inView={chapterTargets.map((targets, c) => targets.length > 0 || lostChapters.has(c) || !!notesFile?.standing?.[c]?.length)}
-              skims={skims}
-              doneChapters={doneChapters}
-              root={repo.root}
-              files={files}
-              uncovered={notCovered}
-              commits={notesFile?.commits}
-              view={mode.kind}
-              started={currentStop !== null}
-              ended={briefEnded}
-              onStart={() => moveStep(1)}
-              onBack={() => moveStep(-1)}
-              onView={runCommand}
-              onUncovered={openUncovered}
-              onStop={goToStop}
-              onChapter={(c) => goToStop(firstStopLeft(agentNotes, stops, c, stagedStops, shownPaths))}
-              onClose={() => setBriefShown(false)}
+          {!file && !filesIn.clash && (!files.length || allHidden) && (
+            <NoChanges
+              mode={mode}
+              {...emptyCopy}
+              review={movedHere && { count: movedHere.count, onShow: showMoved }}
+              onBranches={() => setPicker("branches")}
+              onAllFiles={() => showFiles("all")}
             />
           )}
-          {!briefOpen && !file && !filesIn.clash && (!files.length || allHidden) && (
-            <NoChanges mode={mode} {...emptyCopy} onBranches={() => setPicker("branches")} onAllFiles={() => showFiles("all")} />
-          )}
-          {!briefOpen && filesIn.clash && (
+          {filesIn.clash && (
             <>
               <ClashBar clash={filesIn.clash} onDecide={filesIn.decide} onCancel={filesIn.cancel} />
               <ClashView key={filesIn.clash.clashes[filesIn.clash.at].dest} clash={filesIn.clash} layout={shownLayout} scope={scope} />
             </>
           )}
-          {!briefOpen && file && !filesIn.clash && (
+          {file && !filesIn.clash && (
             <DiffView
               key={`${modeKey}:${file.path}`}
               ref={viewRef}
@@ -2114,13 +1805,13 @@ export function App() {
                     ? { index: hunkRows[pendingFocus.current === "first" ? 0 : hunkRows.length - 1], align: "start" }
                     : undefined
               }
-              spot={pendingNote.current === null ? spots.current.get(spotKey)?.at : undefined}
+              spot={spots.current.get(spotKey)?.at}
               onSpot={(at) => remember(spots.current, spotKey, { hunk: file.hunks[focusHunk], at })}
               layout={shownLayout}
               a={diff.a}
               b={diff.b}
               tokens={fileTokens}
-              focusHunk={offHunk ? -1 : focusHunk}
+              focusHunk={focusHunk}
               selection={selection}
               selCol={selCol}
               wholeHunks={wholeHunks}
@@ -2155,17 +1846,6 @@ export function App() {
               }
               notice={
                 <div className="notices">
-                  {caption && (
-                    <StepCaption
-                      {...caption}
-                      staged={stepStaged}
-                      skim={skims[caption.chapter - 1]}
-                      onStep={(delta) => moveStep(delta)}
-                      onPlace={(delta) => moveStep(delta, notify, false, true)}
-                      onSkip={() => moveStep(1, notify, true)}
-                      onStage={actions === "unstaged" ? () => void stageChapter(caption.chapter - 1) : null}
-                    />
-                  )}
                   {file.changedSinceStaged && !readingMarkdown && !quietNotices.has(`${repo.root}:${file.path}`) && (
                     <StagedNotice
                       newEdits={diff.a.kind === "index"}
@@ -2181,40 +1861,7 @@ export function App() {
                   )}
                 </div>
               }
-              notes={
-                (notesOpen || caption) && fileMarks
-                  ? {
-                      marks: fileMarks,
-                      chapter: currentStop === null ? null : stops[currentStop].chapter,
-                      stop: currentStop === null ? null : leadOf(stops, currentStop),
-                    }
-                  : null
-              }
               onRevealFolder={revealFolder}
-            />
-          )}
-          {notesOpen && agentNotes && (
-            <NotesPanel
-              width={shownNotesWidth}
-              onWidth={setNotesWidth}
-              root={repo.root}
-              notes={agentNotes}
-              stops={stops}
-              stop={currentStop}
-              shownPaths={shownPaths}
-              otherTab={otherTab && (otherTab === "staged" ? "Staged" : "Unstaged")}
-              doneChapters={doneChapters}
-              staged={stagedChapters}
-              stagedStops={stagedStops}
-              skims={skims}
-              uncovered={notCovered}
-              commits={notesFile?.commits}
-              onStop={goToStop}
-              onStage={actions === "unstaged" ? (c) => void stageChapter(c) : null}
-              onUncovered={openUncovered}
-              onStep={(delta) => moveStep(delta)}
-              onBrief={() => setBriefShown(true)}
-              onClose={() => setNotesPref("off")}
             />
           )}
         </>
@@ -2230,10 +1877,7 @@ export function App() {
         actions={actions}
         zoom={zoom}
         folder={folder}
-        notes={!!agentNotes}
-        walking={currentStop !== null}
-        brief={briefOpen}
-        ended={briefOpen && briefEnded}
+        review={reviewOpen ? { options: shownReview ? reviewChoices : 0, questions: shownReview?.review.points.length ?? 0, many: reviewIds.length > 1 } : null}
         onCommand={runCommand}
       />
       <Toast toast={toast} onUndo={undo} />
